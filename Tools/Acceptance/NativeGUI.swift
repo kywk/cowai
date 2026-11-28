@@ -122,6 +122,7 @@ enum AX {
     static func windows(_ app: AXUIElement) -> [AXUIElement]? { get(app, kAXWindowsAttribute) }
     static func focusedWindow(_ app: AXUIElement) -> AXUIElement? { element(app, kAXFocusedWindowAttribute) }
     static func focusedElement(_ app: AXUIElement) -> AXUIElement? { element(app, kAXFocusedUIElementAttribute) }
+    static var keyboardApplicationPID: pid_t? { element(system, kAXFocusedApplicationAttribute).flatMap(pid) }
 
     static func sheets(_ window: AXUIElement) -> [AXUIElement] {
         get(window, "AXSheets") ?? children(window).filter { role($0) == kAXSheetRole }

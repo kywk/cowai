@@ -126,6 +126,7 @@ private final class Session {
         do {
             let safariApp = try preflight()
             let kawai = try launch("Kawai Acceptance.app", id: appID)
+            log("Kawai acceptance pid=\(kawai.processIdentifier)")
             let menu = KawaiMenu(pid: kawai.processIdentifier, wait: wait)
             try menu.inspect { items in
                 try require(!items.contains { AX.title($0) == "開啟輔助使用權限…" },
@@ -399,18 +400,20 @@ private final class Session {
             try require(leads(side.other), "Expected the previous companion in front before clicking Safari \(side.rawValue)")
             focusLog("A2 click Safari \(side.rawValue)")
             try page(side).window.click(page(side).editor)
-            try verifySwitch(side, marker: "click\(side.rawValue)", origins: origins, menu: menu)
+            try verifySwitch(side, marker: "click\(side.rawValue)", origins: origins)
         }
+        // Menu inspection can acquire keyboard focus on the floating panel. Check the group after the input sequence.
         for side in [Side.b, .a] {
             let from = page(side.other).window
             try require(from.isFocused && leads(side.other), "Expected the previous Safari foreground before the group shortcut")
-            focusLog("A2 post shortcut ⌃⌥\(side.slot) from \(from.label)")
+            focusLog("A2 post shortcut ⌃⌥\(side.slot) from \(from.label), axAppPID=\(AX.keyboardApplicationPID ?? 0)")
             try Input.key(side.key, flags: shortcuts)
-            try verifySwitch(side, marker: "key\(side.rawValue)", origins: origins, menu: menu)
+            try verifySwitch(side, marker: "key\(side.rawValue)", origins: origins)
         }
+        try groupState(menu, a: 2, b: 2, active: .a)
     }
 
-    private func verifySwitch(_ side: Side, marker: String, origins: [(FixtureWindow, CGRect)], menu: KawaiMenu) throws {
+    private func verifySwitch(_ side: Side, marker: String, origins: [(FixtureWindow, CGRect)]) throws {
         do {
             try wait.check("\(side.name) to raise its companion and focus Safari \(side.rawValue)") {
                 leads(side) && page(side).window.isFocused
@@ -419,7 +422,6 @@ private final class Session {
             try typeOnPage(side, marker)
             try require(framesMatch(origins), "One of the four fixture frames changed across the group switch")
             logFocusState("A2 \(marker) delivered and all four frames preserved")
-            try groupState(menu, a: 2, b: 2, active: side)
         } catch {
             logFocusState("A2 \(marker) failed")
             throw error
@@ -495,14 +497,26 @@ private final class Session {
         try typeOnPage(.a, "rapid")
         pump(0.35)
         try require(page(.a).window.isFocused && leads(.a), "Late switch moved focus or the companion away from A")
-        try groupState(menu, a: 2, b: 2, active: .a)
         log("Rapid A → B → A finished on Safari A (B-to-A inputs \(Int(elapsed * 1000)) ms apart)")
 
         let target = page(.a)
-        try target.window.click(target.dialogButton)
-        let dialog = try wait.until("Safari A's local test dialog") { safari.dialog(in: target) }
+        try require(target.window.isFocused && AX.keyboardApplicationPID == target.window.pid,
+                    "Safari A must own keyboard focus before opening its test dialog")
+        focusLog("A3 press Safari A's owned test dialog button")
+        try AX.perform(kAXPressAction, on: target.dialogButton)
+        let dialog: (root: AXUIElement, input: AXUIElement)
+        do {
+            dialog = try wait.until("Safari A's local test dialog") { safari.dialog(in: target) }
+        } catch {
+            logFocusState("A3 dialog wait failed")
+            let focused = AX.focusedWindow(safari.app)
+            let subrole = focused.flatMap { AX.get($0, kAXSubroleAttribute, as: String.self) }
+            focusLog("A3 dialog scan focused subrole=\(subrole ?? "unavailable"), Safari A sheets=\(AX.sheets(target.window.element).count)")
+            throw error
+        }
         let isDialogFocused = {
-            safari.dialog(in: target).map { CFEqual($0.root, dialog.root) } == true
+            AX.keyboardApplicationPID == target.window.pid
+                && safari.dialog(in: target).map { CFEqual($0.root, dialog.root) } == true
                 && AX.equals(AX.focusedElement(safari.app), dialog.input)
         }
         try wait.check("focus in Safari's test dialog input", isDialogFocused)
@@ -540,9 +554,10 @@ private final class Session {
 
     private func type(_ marker: String, in window: FixtureWindow, field: AXUIElement, other: AXUIElement) throws {
         func focused() -> Bool {
-            window.isFocused && AX.equals(AX.focusedElement(window.app), field) && !AX.hasDialog(window.element)
+            AX.keyboardApplicationPID == window.pid && window.isFocused
+                && AX.equals(AX.focusedElement(window.app), field) && !AX.hasDialog(window.element)
         }
-        try wait.check("keyboard focus in \(window.label)'s editor", timeout: 2, focused)
+        try wait.check("system keyboard focus in \(window.label)'s editor", timeout: 2, focused)
         guard let before = AX.value(field), let siblingBefore = AX.value(other),
               !before.contains(marker), !siblingBefore.contains(marker) else {
             throw AcceptanceError("Could not capture the two editor values before typing \(marker)")
@@ -615,7 +630,7 @@ private final class Session {
         let editor = app.flatMap(AX.focusedElement)
         let windowLabel = fixtures.first { AX.equals(window, $0.0.element) }?.0.label ?? "outside fixtures"
         let editorLabel = fixtures.first { AX.equals(editor, $0.1) }?.0.label ?? "outside fixture editors"
-        let axPID = AX.element(AX.system, kAXFocusedApplicationAttribute).flatMap(AX.pid)
+        let axPID = AX.keyboardApplicationPID
         focusLog("\(step), foregroundPID=\(pid ?? 0), axAppPID=\(axPID ?? 0), axWindow=\(windowLabel), "
             + "axEditor=\(editorLabel), frontToBack=\(order)")
     }

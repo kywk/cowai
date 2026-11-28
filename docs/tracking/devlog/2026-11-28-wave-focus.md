@@ -26,3 +26,12 @@
 | A2、A3 實際 app | NOT_RUN。本次實機結果由 PM 補記。 |
 
 PM 可依[驗收工具說明](../../../Tools/Acceptance/README.md)重新準備 app 與 driver，從已授權終端機執行 `kawai-acceptance --terminal-host --groups-only`。A2、A3 的 `FOCUS` 行以同一系統單調時鐘記錄按鍵、Safari AX 視窗通知、前景程序與四窗順序、輸入選取範圍、兩欄是否收到 marker。請一併保留 `separateSpaces` 和 `PASS`／`FAIL` 行。
+
+## 整合後的實機追蹤
+
+`/tmp/kawai-panel-wave1-ax.log` 的 A38051A6 run 使用隔離 app `740b9ac`。
+
+- A2 兩次點選均通過。切至 B 後兩欄仍各有 6 個 UTF-16 單位，選取長度為 0，修飾鍵為 `0x0`，兩欄都未收到 `keyB`。逾時時 Safari 的視窗及編輯欄位仍正確，前景 PID 為 32816，系統 AX 焦點 app PID 則為 52381。將選單狀態檢查移到點選與快捷鍵序列之後，並在輸入前確認系統鍵盤焦點屬於目標 app。
+- A3 的 Dock、⌘Tab 都觀察到只有 app 啟用，均維持 B 且文字抵達 Safari B。快速切換的 B、A 點選相隔 59 ms，最後停在 A 並可輸入。剩餘逾時發生在等待 Safari prompt。將選單讀取移到 prompt 流程之後，以已識別的 Safari A 測試按鈕送出 AXPress，並在候選視窗等待失敗時記錄 AX subrole 與 sheet 數量。快捷鍵與文字仍經由系統事件驗證。
+
+實機重跑由 t1f 持有桌面操作權。本次只需重新編譯驗收 driver 即可比較 A2 鍵盤焦點與 A3 prompt 結果。
