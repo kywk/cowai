@@ -5,7 +5,7 @@ public enum FocusObservationError: Error {
     case accessibilityNotTrusted
 }
 
-/// Observes window focus on the main run loop. Callbacks run synchronously on the main actor.
+/// Observes window focus on the main run loop and delivers events on the main actor.
 @MainActor
 public final class FocusObserver {
     private let workspace = NSWorkspace.shared
@@ -41,11 +41,11 @@ public final class FocusObserver {
             NSWorkspace.didTerminateApplicationNotification,
             NSWorkspace.didActivateApplicationNotification,
         ] {
-            let token = session.center.addObserver(forName: name, object: workspace, queue: .main) {
+            let token = session.center.addObserver(forName: name, object: workspace, queue: nil) {
                 [weak self] notification in
                 guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                     as? NSRunningApplication else { return }
-                MainActor.assumeIsolated {
+                DispatchQueue.main.async { [weak self] in
                     guard let self, let session = self.session, session.id == sessionID else { return }
                     self.workspaceChanged(name, app: app, session: session)
                 }
@@ -301,7 +301,7 @@ private final class AXRegistration {
     }
 }
 
-// These handles arrive on the main run loop and are used synchronously on that same executor.
+// These handles stay on the main thread from the AX source through main-queue delivery.
 private struct AXWindowChange: @unchecked Sendable {
     let observer: AXObserver
     let element: AXUIElement
@@ -311,7 +311,7 @@ private let focusCallback: AXObserverCallback = { observer, element, _, refcon i
     guard let refcon else { return }
     let context = Unmanaged<CallbackContext>.fromOpaque(refcon).takeUnretainedValue()
     let change = AXWindowChange(observer: observer, element: element)
-    MainActor.assumeIsolated {
+    DispatchQueue.main.async {
         context.owner?.windowChanged(observer: change.observer, pid: context.pid, element: change.element)
     }
 }
