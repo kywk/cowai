@@ -5,16 +5,31 @@ import Carbon
 private let appID = "local.kawai.WindowManager.Acceptance"
 private let companionID = "local.kawai.WindowManager.Acceptance.Companion"
 
+private func focusLog(_ message: String) {
+    log("FOCUS \(Int(uptime() * 1_000))ms \(message)")
+}
+
 @main
 struct Acceptance {
     @MainActor static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
+        if args == ["--replay-focus"] {
+            do {
+                try replayFocusReadback()
+                log("PASS focus editor readback")
+            } catch {
+                log("FAIL focus editor readback \(error)")
+                exit(1)
+            }
+            return
+        }
         if args == ["--help"] {
             log("Run kawai-acceptance from the directory produced by Tools/Acceptance/prepare.sh.")
+            log("Use --replay-focus to verify editor readback with synthetic data.")
             return
         }
         guard Set(args).isSubset(of: ["--terminal-host", "--groups-only"]), let executable = Bundle.main.executableURL else {
-            log("Usage: kawai-acceptance [--terminal-host] [--groups-only]")
+            log("Usage: kawai-acceptance [--terminal-host] [--groups-only] | --replay-focus")
             exit(64)
         }
 
@@ -37,6 +52,27 @@ struct Acceptance {
         let status = withExtendedLifetime(signals) { session.run() }
         close(lock)
         exit(status)
+    }
+
+    private static func replayFocusReadback() throws {
+        let initial = "clickB 😀 prior"
+        let sibling = "clickA"
+        let marker = "keyB"
+        let replacement = EditorReadback(marker: marker, previousTarget: initial, previousSibling: sibling,
+                                         selection: (initial as NSString).range(of: "prior"))
+        let result = "clickB 😀 keyB"
+        try require(replacement.matches(target: result, sibling: sibling), "selected text should be replaced in Safari B")
+        try require(!replacement.matches(target: initial, sibling: sibling + marker), "typing in Safari A should fail")
+        try require(!replacement.matches(target: result, sibling: sibling + marker), "typing in both windows should fail")
+        try require(!replacement.matches(target: result, sibling: nil), "unavailable sibling readback should fail")
+        try require(!replacement.matches(target: marker, sibling: sibling), "unrelated deletion should fail")
+
+        let caret = NSRange(location: initial.utf16.count, length: 0)
+        for selection in [caret, nil] {
+            let insertion = EditorReadback(marker: marker, previousTarget: initial, previousSibling: sibling,
+                                           selection: selection)
+            try require(insertion.matches(target: initial + marker, sibling: sibling), "caret insertion should pass")
+        }
     }
 }
 
@@ -342,51 +378,83 @@ private final class Session {
     }
 
     private func switching(_ menu: KawaiMenu) throws {
+        let trace: SafariFocusTrace?
+        do {
+            trace = try startSafariFocusTrace()
+        } catch {
+            focusLog("A2 AX window trace unavailable (\(error))")
+            trace = nil
+        }
+        defer { trace?.stop() }
+        for side in Side.allCases {
+            try menu.checkShortcut(group: side.item(2), slot: side.slot)
+        }
         try select(page(.a))
         try wait.check("initial A focus and order") { page(.a).window.isFocused && leads(.a) }
         let windows = Side.allCases.flatMap { [page($0).window, companion($0).window] }
         let origins = try readFrames(windows)
         for side in [Side.b, .a] {
             try require(leads(side.other), "Expected the previous companion in front before clicking Safari \(side.rawValue)")
+            focusLog("A2 click Safari \(side.rawValue)")
             try page(side).window.click(page(side).editor)
             try verifySwitch(side, marker: "click\(side.rawValue)", origins: origins, menu: menu)
         }
         for side in [Side.b, .a] {
-            try menu.checkShortcut(group: side.item(2), slot: side.slot)
             let from = page(side.other).window
             try require(from.isFocused && leads(side.other), "Expected the previous Safari foreground before the group shortcut")
+            focusLog("A2 post shortcut ⌃⌥\(side.slot) from \(from.label)")
             try Input.key(side.key, flags: shortcuts)
             try verifySwitch(side, marker: "key\(side.rawValue)", origins: origins, menu: menu)
         }
     }
 
     private func verifySwitch(_ side: Side, marker: String, origins: [(FixtureWindow, CGRect)], menu: KawaiMenu) throws {
-        try wait.check("\(side.name) to raise its companion and focus Safari \(side.rawValue)") {
-            leads(side) && page(side).window.isFocused
+        do {
+            try wait.check("\(side.name) to raise its companion and focus Safari \(side.rawValue)") {
+                leads(side) && page(side).window.isFocused
+            }
+            focusLog("A2 \(marker) observed Safari \(side.rawValue) focus and Companion \(side.rawValue) ahead")
+            try typeOnPage(side, marker)
+            try require(framesMatch(origins), "One of the four fixture frames changed across the group switch")
+            logFocusState("A2 \(marker) delivered and all four frames preserved")
+            try groupState(menu, a: 2, b: 2, active: side)
+        } catch {
+            logFocusState("A2 \(marker) failed")
+            throw error
         }
-        try typeOnPage(side, marker)
-        try require(framesMatch(origins), "One of the four fixture frames changed across the group switch")
-        try groupState(menu, a: 2, b: 2, active: side)
-        let order = QuartzWindow.onScreen().map(\.id).filter { [companion(.a).window.id, companion(.b).window.id].contains($0) }
-        log("\(marker) reached Safari \(side.rawValue). Companion order front to back \(order). All frames preserved")
     }
 
     private func activationAndDialog(_ menu: KawaiMenu) throws {
         guard let safari else { throw AcceptanceError("Safari fixtures unavailable") }
-        let trace = SafariFocusTrace(pid: safari.running.processIdentifier)
-        try trace.start()
+        let trace = try startSafariFocusTrace()
         defer { trace.stop() }
+        try menu.checkShortcut(group: Side.b.item(2), slot: Side.b.slot)
 
         for route in ["Dock", "Command-Tab"] {
             try select(page(.a))
-            try select(companion(.b))
-            try wait.check("group B companion foreground before \(route)") { companion(.b).window.isFocused && leads(.b) }
+            let source = page(.a).window
+            let target = companion(.b)
+            try wait.check("Safari A in front with group A raised before \(route)") {
+                source.isFocused && leads(.a, includingSafari: true)
+            }
+            do {
+                focusLog("A3 \(route) click Companion B from Safari A")
+                try target.window.click(target.editor)
+                try wait.check("Companion B focused and both B windows raised before \(route)") {
+                    target.window.isFocused && leads(.b, includingSafari: true)
+                }
+            } catch {
+                logFocusState("A3 \(route) Companion B setup failed")
+                throw error
+            }
+            logFocusState("A3 \(route) Companion B focused and Safari B raised")
             try groupState(menu, a: 2, b: 2, active: .b)
             let safariIDs = Side.allCases.map { page($0).window.id }
             let topSafari = QuartzWindow.onScreen().first { $0.pid == safari.running.processIdentifier && $0.layer == 0 }
             try require(topSafari.map { safariIDs.contains($0.id) } == true && companion(.b).window.isFocused,
                         "Expected an owned Safari window next and the companion in the foreground")
             trace.reset()
+            focusLog("A3 activate Safari via \(route)")
             if route == "Dock" { try AX.perform(kAXPressAction, on: safari.dockItem()) }
             else { try Input.commandTab() }
             try wait.check("Safari activation via \(route)") {
@@ -396,7 +464,7 @@ private final class Session {
             let observed = trace.windows.compactMap(sideOfSafariWindow)
             try require(observed.count == trace.windows.count, "\(route) selected a Safari window outside the fixtures")
             let expected = observed.last ?? .b
-            log("\(route) activated Safari. AX window events \(observed.map(\.rawValue)). Expected group \(expected.rawValue)")
+            logFocusState("A3 \(route) activated Safari, AX window events \(observed.map(\.rawValue)), expected group \(expected.rawValue)")
             if let focused = AX.focusedWindow(safari.app) {
                 guard let side = sideOfSafariWindow(focused) else { throw AcceptanceError("\(route) focused an unowned window") }
                 try require(observed.last == nil || observed.last == side, "\(route) did not retain the observed window selection")
@@ -414,8 +482,10 @@ private final class Session {
         try wait.check("group A companion order before the rapid sequence") { leads(.a) }
         try groupState(menu, a: 2, b: 2, active: .a)
         let start = uptime()
+        focusLog("A3 rapid click Safari B")
         try page(.b).window.click(page(.b).editor)
         try wait.check("rapid sequence to reach Safari B", timeout: 0.45) { page(.b).window.isFocused }
+        focusLog("A3 rapid click Safari A")
         try page(.a).window.click(page(.a).editor)
         let elapsed = uptime() - start
         try require(elapsed < 0.75, "Rapid B-to-A input took \(elapsed) seconds")
@@ -426,7 +496,6 @@ private final class Session {
         try groupState(menu, a: 2, b: 2, active: .a)
         log("Rapid A → B → A finished on Safari A (B-to-A inputs \(Int(elapsed * 1000)) ms apart)")
 
-        try menu.checkShortcut(group: Side.b.item(2), slot: Side.b.slot)
         let target = page(.a)
         try target.window.click(target.dialogButton)
         let dialog = try wait.until("Safari A's local test dialog") { safari.dialog(in: target) }
@@ -435,6 +504,7 @@ private final class Session {
                 && AX.equals(AX.focusedElement(safari.app), dialog.input)
         }
         try wait.check("focus in Safari's test dialog input", isDialogFocused)
+        focusLog("A3 post shortcut ⌃⌥\(Side.b.slot) with Safari A's dialog open")
         try Input.key(Side.b.key, flags: shortcuts)
         pump(0.3)
         try require(isDialogFocused(), "Group B shortcut interrupted the Safari A dialog")
@@ -471,15 +541,30 @@ private final class Session {
             window.isFocused && AX.equals(AX.focusedElement(window.app), field) && !AX.hasDialog(window.element)
         }
         try wait.check("keyboard focus in \(window.label)'s editor", timeout: 2, focused)
-        guard let before = AX.value(field), let siblingBefore = AX.value(other), !before.contains(marker) else {
+        guard let before = AX.value(field), let siblingBefore = AX.value(other),
+              !before.contains(marker), !siblingBefore.contains(marker) else {
             throw AcceptanceError("Could not capture the two editor values before typing \(marker)")
         }
+        let selection = AX.selectedTextRange(field)
+        let readback = EditorReadback(marker: marker, previousTarget: before, previousSibling: siblingBefore, selection: selection)
         try require(focused(), "Focus left the controlled editor before typing")
+        let modifiers = CGEventSource.flagsState(.combinedSessionState)
+            .intersection([.maskControl, .maskAlternate, .maskCommand, .maskShift])
         try Input.text(marker)
+        focusLog("posted \(marker) to focused \(window.label) editor, targetUTF16=\(before.utf16.count), "
+            + "siblingUTF16=\(siblingBefore.utf16.count), selection=\(selection.map(NSStringFromRange) ?? "unavailable"), "
+            + "modifiers=0x\(String(modifiers.rawValue, radix: 16))")
+        defer {
+            let target = AX.value(field)
+            let sibling = AX.value(other)
+            let targetLength = target.map { String($0.utf16.count) } ?? "unavailable"
+            let siblingLength = sibling.map { String($0.utf16.count) } ?? "unavailable"
+            focusLog("read \(marker) after posting, targetUTF16=\(targetLength), targetMarker=\(target?.contains(marker) == true), "
+                + "siblingUTF16=\(siblingLength), siblingMarker=\(sibling?.contains(marker) == true), "
+                + "siblingUnchanged=\(sibling == siblingBefore), targetEditorFocused=\(focused())")
+        }
         try wait.check("typed marker \(marker) in \(window.label), other editor unchanged") {
-            guard focused(), var after = AX.value(field), let range = after.range(of: marker) else { return false }
-            after.removeSubrange(range)
-            return after == before && AX.value(other) == siblingBefore
+            focused() && readback.matches(target: AX.value(field), sibling: AX.value(other))
         }
     }
 
@@ -510,11 +595,37 @@ private final class Session {
         Side.allCases.first { CFEqual(page($0).window.element, window) }
     }
 
-    private func leads(_ side: Side) -> Bool {
+    private func startSafariFocusTrace() throws -> SafariFocusTrace {
+        guard let safari else { throw AcceptanceError("Safari fixtures unavailable") }
+        let trace = SafariFocusTrace(pid: safari.running.processIdentifier) { [weak self] window in
+            focusLog("AXFocusedWindowChanged Safari \(self?.sideOfSafariWindow(window)?.rawValue ?? "outside fixtures")")
+        }
+        try trace.start()
+        return trace
+    }
+
+    private func logFocusState(_ step: String) {
+        let fixtures = Side.allCases.flatMap { [(page($0).window, page($0).editor), (companion($0).window, companion($0).editor)] }
+        let order = QuartzWindow.onScreen().compactMap { entry in fixtures.first { $0.0.id == entry.id }?.0.label }
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let app = fixtures.first { $0.0.pid == pid }?.0.app
+        let window = app.flatMap(AX.focusedWindow)
+        let editor = app.flatMap(AX.focusedElement)
+        let windowLabel = fixtures.first { AX.equals(window, $0.0.element) }?.0.label ?? "outside fixtures"
+        let editorLabel = fixtures.first { AX.equals(editor, $0.1) }?.0.label ?? "outside fixture editors"
+        let axPID = AX.element(AX.system, kAXFocusedApplicationAttribute).flatMap(AX.pid)
+        focusLog("\(step), foregroundPID=\(pid ?? 0), axAppPID=\(axPID ?? 0), axWindow=\(windowLabel), "
+            + "axEditor=\(editorLabel), frontToBack=\(order)")
+    }
+
+    private func leads(_ side: Side, includingSafari: Bool = false) -> Bool {
         let ids = QuartzWindow.onScreen().map(\.id)
-        guard let first = ids.firstIndex(of: companion(side).window.id),
-              let second = ids.firstIndex(of: companion(side.other).window.id) else { return false }
-        return first < second
+        func isAhead(_ front: FixtureWindow, of back: FixtureWindow) -> Bool {
+            guard let first = ids.firstIndex(of: front.id), let second = ids.firstIndex(of: back.id) else { return false }
+            return first < second
+        }
+        return isAhead(companion(side).window, of: companion(side.other).window)
+            && (!includingSafari || isAhead(page(side).window, of: page(side.other).window))
     }
 
     private func readFrames(_ windows: [FixtureWindow]) throws -> [(FixtureWindow, CGRect)] {
