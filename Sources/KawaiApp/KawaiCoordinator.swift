@@ -103,6 +103,11 @@ final class KawaiCoordinator {
         }
     }
 
+    func requestDragAccess() {
+        if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
+        retryDragMonitoring()
+    }
+
     func toggleExperimentalSpaces() {
         spaceObserver.stop()
         state.experimentalSpaces.toggle()
@@ -128,7 +133,7 @@ final class KawaiCoordinator {
     }
 
     func currentWindow() -> LiveWindow? {
-        guard let handle = focusedHandle(), let scene = scene() else { return nil }
+        guard NSApp.modalWindow == nil, let handle = focusedHandle(), let scene = scene() else { return nil }
         return windows.verify(handle, in: scene)
     }
 
@@ -174,7 +179,8 @@ final class KawaiCoordinator {
 
     func select(_ groupID: GroupID, from handle: FocusWindow?) {
         cancelSwitch(as: .unresolved)
-        guard !WindowOperations.frontmostHasDialog(), let group = model.groups[groupID], let scene = scene() else { return }
+        guard NSApp.modalWindow == nil, let group = model.groups[groupID], let scene = scene(),
+              !WindowOperations.frontmostHasDialog() else { return }
         let context = handle.flatMap { windows.verify($0, in: scene) }
         // Separate Spaces use the desktop on the initiating window's screen. With shared
         // Spaces, the same native ID admits eligible companions on every matching screen.

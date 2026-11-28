@@ -3,6 +3,8 @@ import ApplicationServices
 
 /// Window positions in this adapter use the Accessibility top-left coordinate space.
 enum WindowOperations {
+    private static let sheetsAttribute = "AXSheets"
+
     struct Details {
         let frame: CGRect
         let minimumSize: CGSize
@@ -26,7 +28,7 @@ enum WindowOperations {
 
     static func details(of window: AXUIElement) -> Details? {
         let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute,
-                     kAXMinimizedAttribute, "AXFullScreen", kAXModalAttribute, kAXSheetsAttribute, "AXMinSize"]
+                     kAXMinimizedAttribute, "AXFullScreen", kAXModalAttribute, sheetsAttribute, "AXMinSize"]
         var result: CFArray?
         AXUIElementSetMessagingTimeout(window, 0.15)
         guard AXUIElementCopyMultipleAttributeValues(window, names as CFArray, [], &result) == .success,
@@ -48,7 +50,16 @@ enum WindowOperations {
         return subrole == kAXDialogSubrole || subrole == kAXSystemDialogSubrole
             || attribute(kAXRoleAttribute, of: window) as? String == kAXSheetRole
             || attribute(kAXModalAttribute, of: window) as? Bool == true
-            || (attribute(kAXSheetsAttribute, of: window) as? [AXUIElement])?.isEmpty == false
+            || (attribute(sheetsAttribute, of: window) as? [AXUIElement])?.isEmpty == false
+    }
+
+    static func draggableChrome(at point: CGPoint) -> Bool {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.15)
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success,
+              let element, let role = attribute(kAXRoleAttribute, of: element) as? String else { return false }
+        return [kAXWindowRole, "AXTitleBar", kAXToolbarRole, kAXGroupRole, kAXStaticTextRole].contains(role)
     }
 
     private static func application(_ pid: pid_t) -> AXUIElement {
@@ -101,10 +112,13 @@ enum WindowOperations {
         let raised = raise(window)
         let main = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
         if !app.isActive {
-            if #available(macOS 14, *) {
-                _ = app.activate()
-            } else {
-                _ = app.activate(options: [.activateIgnoringOtherApps])
+            let frontmost = AXUIElementSetAttributeValue(application(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            if frontmost != .success {
+                if #available(macOS 14, *) {
+                    _ = app.activate()
+                } else {
+                    _ = app.activate(options: [.activateIgnoringOtherApps])
+                }
             }
         }
         let focused = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)

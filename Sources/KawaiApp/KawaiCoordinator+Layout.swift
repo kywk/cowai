@@ -78,7 +78,7 @@ extension KawaiCoordinator {
     }
 
     func dragTarget(at point: CGPoint) -> TilingDragTarget? {
-        guard let scene = scene(), let window = windows.window(at: point, in: scene) else { return nil }
+        guard NSApp.modalWindow == nil, let scene = scene(), let window = windows.window(at: point, in: scene) else { return nil }
         if let id = model.group(containing: window.id), let group = model.groups[id] {
             for partner in members(of: group, near: window, in: scene) where partner.id != window.id {
                 if let divider = divider(between: window, and: partner, at: point) { return .divider(divider) }
@@ -87,7 +87,7 @@ extension KawaiCoordinator {
         // Window chrome varies by app. Leave the traffic lights and embedded controls to the app.
         guard point.y >= window.frame.maxY - 28, point.x >= window.frame.minX + 65,
               WindowOperations.draggableChrome(at: scene.flip(CGRect(origin: point, size: .zero)).origin) else { return nil }
-        return .titleBar(window.tiling)
+        return .move(window.tiling)
     }
 
     func tilingDidApply(_ change: TilingChange) {
