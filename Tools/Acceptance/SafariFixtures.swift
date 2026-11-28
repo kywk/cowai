@@ -107,8 +107,11 @@ final class SafariFixtures {
             return field
         }
         try require(isOwnedForeground() && AX.equals(AX.focusedElement(app), address), "Address field lost focus")
-        try Input.text(url.absoluteString)
-        try wait.check("local file URL in the owned address field") {
+        let addressWriteStatus = AXUIElementSetAttributeValue(address, kAXValueAttribute as CFString,
+                                                              url.absoluteString as CFString)
+        try require(addressWriteStatus == .success,
+                    "Could not set the loopback URL in the owned Safari address field (AX \(addressWriteStatus.rawValue))")
+        try wait.check("loopback URL in the owned Safari address field") {
             isOwnedForeground() && AX.equals(AX.focusedElement(app), address) && AX.value(address) == url.absoluteString
         }
         try require(isOwnedForeground() && AX.equals(AX.focusedElement(app), address), "Address field lost focus")
