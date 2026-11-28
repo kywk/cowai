@@ -240,11 +240,13 @@ final class SafariFixtures {
 final class SafariFocusTrace {
     private let app: AXUIElement
     private let pid: pid_t
+    private let onWindow: (AXUIElement) -> Void
     private var observer: AXObserver?
     private(set) var windows: [AXUIElement] = []
 
-    init(pid: pid_t) {
+    init(pid: pid_t, onWindow: @escaping (AXUIElement) -> Void) {
         self.pid = pid
+        self.onWindow = onWindow
         app = AX.app(pid)
     }
 
@@ -274,6 +276,7 @@ final class SafariFocusTrace {
               let focused = AX.focusedWindow(app), AX.standard(focused), !AX.hasDialog(focused),
               CFEqual(element, focused) || CFEqual(element, app) else { return }
         windows.append(focused)
+        onWindow(focused)
     }
 }
 

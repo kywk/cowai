@@ -74,8 +74,12 @@ final class KawaiCoordinator {
                 self.recovery.excludedAutomaticWindows.subtract(expired)
             }
         }
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
-            MainActor.assumeIsolated { self?.confirmClickedWindow(at: NSEvent.mouseLocation) }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            MainActor.assumeIsolated {
+                // Global monitors receive events asynchronously. Use the click's original screen point.
+                guard let point = event.cgEvent?.location else { return }
+                self?.confirmClickedWindow(at: point)
+            }
         }
         startRecovery()
     }
@@ -305,10 +309,9 @@ final class KawaiCoordinator {
     private func confirmClickedWindow(at point: CGPoint) {
         guard state.experimentalSpaces, let handle = focus.currentFocusedWindow(),
               let scene = scene(), let window = windows.verify(handle, in: scene),
-              let group = model.group(containing: window.id), group != model.activeGroupID else { return }
-        let quartz = scene.flip(CGRect(origin: point, size: .zero)).origin
+              model.needsClickConfirmation(for: window.id) else { return }
         var element: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(quartz.x), Float(quartz.y),
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y),
                                                &element) == .success, let element else { return }
         let top = WindowOperations.attribute(kAXWindowAttribute, of: element)
         guard CFEqual(element, handle.element) || top.map({ CFEqual($0, handle.element) }) == true else { return }

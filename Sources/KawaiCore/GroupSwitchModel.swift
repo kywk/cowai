@@ -35,6 +35,12 @@ public struct GroupSwitchModel {
         groups.first { $0.value.members.contains(window) }?.key
     }
 
+    /// A click on an already-focused window can be the only signal of an explicit selection.
+    public func needsClickConfirmation(for window: WindowID) -> Bool {
+        guard let group = group(containing: window) else { return false }
+        return group != activeGroupID || pendingSwitch.map { $0.focusTarget != window } == true
+    }
+
     public mutating func createGroup(_ id: GroupID, name: String) throws {
         guard groups[id] == nil else { throw GroupModelError.groupAlreadyExists(id) }
         groups[id] = WindowGroup(id: id, name: name)

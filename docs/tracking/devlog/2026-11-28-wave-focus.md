@@ -1,0 +1,28 @@
+# A2／A3 焦點協調與驗收工具
+
+`task/focus` 接手 A2、A3。重播環境為 arm64、macOS 27.2.1（26B131）、Swift 6.4.2。實機 GUI 由 PM 執行。
+
+| 既有紀錄 | 可確認的結果 |
+|---|---|
+| `/private/tmp/kawai-qa/groups9.log` 第 16–21 行，隔離 app、`separateSpaces=false` | A2 點選 B、A 後都能輸入，伴隨視窗換序且四窗位置維持。`keyB` 已通過目標窗、編輯欄位焦點與伴隨視窗順序檢查，等候文字比對逾時。A3 在 Companion B 成為前景後讀到的選擇狀態與預期不同。 |
+| `/private/tmp/kawai-qa/pumped.log` 第 7–15 行，直接協調器、AppKit 事件派送、`separateSpaces=true` | A2 的點選和快捷鍵雙向皆通過。Dock 啟用 Safari 時沒有明確 AX 視窗事件，群組維持 B。準備 ⌘Tab 時等候 Companion B 焦點逾時。 |
+| `/tmp/kawai-wave-host-baseline.RV3IZX/terminal-host-fixed.log`，PM 的隔離 app 基線，`separateSpaces=false` | 點選雙向再次通過，`keyB` 文字比對再次逾時。A3 在等候 Companion B 取得焦點時逾時，尚未進入 Dock 啟用。 |
+
+兩輪的啟動入口、事件派送和桌面設定不同。原 A2 逾時缺少編輯欄位前後讀值，原 A3 群組檢查也缺少當時的 Safari 順序。這兩筆實機失敗的成因留待 PM 重跑辨識。
+
+## 重播與修正
+
+- 協調器組快捷鍵已將 B 設為選擇群組並準備回到 Safari B。Companion B 已有 AX 焦點，此時使用者點它可能沒有新的 AX 視窗通知。舊條件直接略過所選群組的視窗，重播在 `confirmed → nil` 失敗。修正後，以該次滑鼠事件的座標確認命中，允許明確點選不同成員取代待執行的焦點目標。重播確認舊序號失效、最後目標和最近成員都是 Companion B。
+- 驗收工具以刪除 marker 後比對原文驗證輸入。在選取既有文字的情境，`keyB` 正常寫入 Safari B 仍使重播失敗。修正後，同時驗證原文插入及符合 AX UTF-16 選取範圍的取代，兩者都要求 Safari A 欄位值維持。重播也檢查輸入到 A、同時輸入兩欄、讀不到另一欄及非預期刪除等失敗情境。
+- A3 原先以 `AXRaise` 準備 Companion B，會讓伴隨順序提前符合檢查。現在從 Safari A 前景實際點 Companion B，等兩個 B 視窗各自高於同 app 的 A 視窗，才讀取群組狀態並進入 Dock 或 ⌘Tab。
+
+## 驗證結果
+
+| 驗證 | 結果 |
+|---|---|
+| `scripts/test.sh --filter 'GroupSwitchReplayTests\|GroupLayoutGeometryTests\|RecoveryIntegrationTests'` | PASS，15 項。新加入的 `testClickOnAlreadyFocusedCompanionSupersedesAGroupShortcut` 在原判斷下重複失敗兩次，修正後通過。 |
+| `kawai-acceptance --replay-focus` | PASS，使用 macOS 13 部署目標編譯。原輸入判斷重複失敗兩次，修正後通過。 |
+| `focus-probe --replay` | PASS，11 項 AX 預期事件與切換回播檢查。 |
+| A2、A3 實際 app | NOT_RUN。本次實機結果由 PM 補記。 |
+
+PM 可依[驗收工具說明](../../../Tools/Acceptance/README.md)重新準備 app 與 driver，從已授權終端機執行 `kawai-acceptance --terminal-host --groups-only`。A2、A3 的 `FOCUS` 行以同一系統單調時鐘記錄按鍵、Safari AX 視窗通知、前景程序與四窗順序、輸入選取範圍、兩欄是否收到 marker。請一併保留 `separateSpaces` 和 `PASS`／`FAIL` 行。

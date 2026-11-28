@@ -122,6 +122,27 @@ struct GroupSwitchReplayTests {
         #expect(model.activeGroupID == b)
     }
 
+    @Test func testClickOnAlreadyFocusedCompanionSupersedesAGroupShortcut() throws {
+        var model = try makeModel()
+        let shortcut = model.handle(.shortcut(b), at: 1)
+        let pending = try #require(shortcut)
+        #expect(pending.focusTarget == safariB.id)
+        #expect(!model.needsClickConfirmation(for: safariB.id))
+        #expect(model.needsClickConfirmation(for: safariA.id))
+
+        // The companion was raised and is already focused. Its click has no new AX window change.
+        let confirmed = model.needsClickConfirmation(for: notes)
+            ? model.handle(.focus(.window(notes), origin: .user), at: 2) : nil
+        let replacement = try #require(confirmed)
+        #expect(replacement.groupID == b)
+        #expect(replacement.focusTarget == notes)
+        #expect(!model.canPerform(.focus(safariB.id), for: pending.id, at: 2))
+
+        model.handle(.completed(replacement.id, focusedWindow: notes), at: 3)
+        #expect(!model.needsClickConfirmation(for: notes))
+        #expect(model.groups[b]?.recentMembers.first == notes)
+    }
+
     @Test func testShortcutUsesRecencyAmongAvailableWindowsOnTheCurrentSpace() throws {
         var model = try makeModel()
         let third = WindowID(processID: 90, token: "window-1")
