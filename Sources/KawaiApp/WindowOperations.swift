@@ -23,7 +23,11 @@ enum WindowOperations {
     }
 
     static func windows(of pid: pid_t) -> [AXUIElement] {
-        attribute(kAXWindowsAttribute, of: application(pid)) as? [AXUIElement] ?? []
+        windowList(of: pid) ?? []
+    }
+
+    static func windowList(of pid: pid_t) -> [AXUIElement]? {
+        attribute(kAXWindowsAttribute, of: application(pid)) as? [AXUIElement]
     }
 
     static func details(of window: AXUIElement) -> Details? {

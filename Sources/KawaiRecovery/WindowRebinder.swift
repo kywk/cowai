@@ -38,24 +38,41 @@ public struct WindowRebinder<LiveID: Hashable & Sendable>: Equatable, Sendable {
     public init() {}
 
     /// Reconcile against the complete live window census, including windows on other desktops.
-    public mutating func reconcile(_ state: RecoveryState, windows: [LiveID: ObservedRecoveryWindow]) {
+    public mutating func reconcile(_ state: RecoveryState, windows: [LiveID: ObservedRecoveryWindow],
+                                   incompleteAppIDs: Set<String> = [], settledAppOnly: Set<LiveID> = [],
+                                   excludedAutomaticWindows: Set<LiveID> = []) {
         let members = state.groups.flatMap { group in group.members.map { (groupID: group.id, member: $0) } }
         let identities = Dictionary(uniqueKeysWithValues: members.map { ($0.member.id, $0.member.identity) })
         bindings = bindings.filter { memberID, windowID in
-            guard let identity = identities[memberID], let live = windows[windowID] else { return false }
-            return identity.appID == live.identity.appID
+            guard let identity = identities[memberID] else { return false }
+            if let live = windows[windowID] { return identity.appID == live.identity.appID }
+            return incompleteAppIDs.contains(identity.appID)
         }
 
         // Count both sides before reserving windows so elimination cannot make a shared identity unique.
         let savedByIdentity = Dictionary(grouping: members, by: { $0.member.identity })
         let liveByIdentity = Dictionary(grouping: windows, by: { $0.value.identity })
+        let savedByApp = Dictionary(grouping: members, by: { $0.member.identity.appID })
+        let liveByApp = Dictionary(grouping: windows, by: { $0.value.identity.appID })
         var claimed = Set(bindings.values)
         for (_, member) in members where bindings[member.id] == nil {
             let identity = member.identity
-            guard identity.hasAppID, identity.knownDocumentID != nil,
-                  savedByIdentity[identity]?.count == 1,
-                  let matches = liveByIdentity[identity], matches.count == 1, let match = matches.first,
-                  claimed.insert(match.key).inserted else { continue }
+            guard identity.hasAppID, !incompleteAppIDs.contains(identity.appID) else { continue }
+            let match: (key: LiveID, value: ObservedRecoveryWindow)
+            if identity.knownDocumentID != nil {
+                guard savedByIdentity[identity]?.count == 1,
+                      let matches = liveByIdentity[identity], matches.count == 1,
+                      let unique = matches.first else { continue }
+                match = unique
+            } else {
+                // The caller opts in only after observing a settled, complete application census.
+                guard savedByApp[identity.appID]?.count == 1,
+                      let matches = liveByApp[identity.appID], matches.count == 1,
+                      let unique = matches.first, unique.value.identity.knownDocumentID == nil,
+                      settledAppOnly.contains(unique.key) else { continue }
+                match = unique
+            }
+            guard !excludedAutomaticWindows.contains(match.key), claimed.insert(match.key).inserted else { continue }
             bindings[member.id] = match.key
         }
 
@@ -78,9 +95,11 @@ public struct WindowRebinder<LiveID: Hashable & Sendable>: Equatable, Sendable {
 
     /// Validate a menu choice against a fresh census. Repeating a current choice is idempotent.
     public mutating func select(_ windowID: LiveID, for memberID: UUID, in state: RecoveryState,
-                                windows: [LiveID: ObservedRecoveryWindow]) throws {
+                                windows: [LiveID: ObservedRecoveryWindow],
+                                incompleteAppIDs: Set<String> = [], excludedAutomaticWindows: Set<LiveID> = []) throws {
         var next = self
-        next.reconcile(state, windows: windows)
+        next.reconcile(state, windows: windows, incompleteAppIDs: incompleteAppIDs,
+                       excludedAutomaticWindows: excludedAutomaticWindows)
         if let current = next.bindings[memberID] {
             guard current == windowID else { throw RecoverySelectionError.memberAlreadyBound(memberID) }
         } else {
@@ -91,7 +110,8 @@ public struct WindowRebinder<LiveID: Hashable & Sendable>: Equatable, Sendable {
                 throw RecoverySelectionError.unavailableCandidate(memberID)
             }
             next.bindings[memberID] = windowID
-            next.reconcile(state, windows: windows)
+            next.reconcile(state, windows: windows, incompleteAppIDs: incompleteAppIDs,
+                           excludedAutomaticWindows: excludedAutomaticWindows)
         }
         self = next
     }

@@ -5,25 +5,37 @@ import KawaiTiling
 extension KawaiCoordinator {
     func capture(_ group: GroupID, near id: WindowID) {
         guard let scene = scene(), let window = windows.resolve(id, in: scene),
-              capture(group, near: window, in: scene) else {
+              capture(group, near: window, in: scene, saveFramesWithoutPanes: false) else {
             feedback = "無法儲存配置。請確認成員可見、位於工作區內且窗格沒有重疊。"
             return
         }
-        feedback = "已儲存此桌面與顯示器的配置"
+        if case .session = scene.recoveryLocation(on: window.display) {
+            feedback = "已儲存此桌面的配置（本次執行）"
+        } else {
+            feedback = "已儲存此桌面與顯示器的配置"
+        }
     }
 
     @discardableResult
-    func capture(_ groupID: GroupID, near window: LiveWindow, in scene: DesktopScene) -> Bool {
+    func capture(_ groupID: GroupID, near window: LiveWindow, in scene: DesktopScene,
+                 saveFramesWithoutPanes: Bool = true) -> Bool {
         guard let location = window.location, let group = model.groups[groupID] else { return false }
         let frames = members(of: group, near: window, in: scene).map { ($0.id, $0.frame) }
+        guard canEditRecoveryLayout(groupID, near: window, members: frames.map(\.0), in: scene) else { return false }
         let area = window.display.visibleFrame
         if let saved = group.layouts[location] {
             let visible = Set(frames.map(\.0))
             // Keep the panes of minimized, closed or otherwise unavailable windows.
             guard GroupLayoutGeometry.placements(saved, in: area).allSatisfy({ visible.contains($0.0) }) else { return false }
         }
-        guard !frames.isEmpty, let tree = GroupLayoutGeometry.capture(frames, in: area) else { return false }
-        return (try? model.setLayout(tree, for: groupID, at: location)) != nil
+        guard !frames.isEmpty else { return false }
+        guard let tree = GroupLayoutGeometry.capture(frames, in: area) else {
+            if saveFramesWithoutPanes { recordRecoveryLayout(groupID, near: window, in: scene, frames: frames, tree: nil) }
+            return false
+        }
+        guard (try? model.setLayout(tree, for: groupID, at: location)) != nil else { return false }
+        recordRecoveryLayout(groupID, near: window, in: scene, frames: frames, tree: tree)
+        return true
     }
 
     func split(_ direction: SplitDirection, firstShare: Double? = nil, groupID: GroupID, near id: WindowID) {
@@ -34,6 +46,10 @@ extension KawaiCoordinator {
                 : (-$0.frame.midY, $0.frame.midX) < (-$1.frame.midY, $1.frame.midX)
         }
         guard members.count >= 2 else { feedback = "此顯示器至少需要兩個可見成員"; return }
+        guard canEditRecoveryLayout(groupID, near: window, members: members.map(\.id), in: scene) else {
+            feedback = "請先恢復原顯示器的配置並顯示所有窗格"
+            return
+        }
         if let location = window.location, let saved = group.layouts[location] {
             let visible = Set(members.map(\.id))
             guard GroupLayoutGeometry.placements(saved, in: window.display.visibleFrame)
@@ -44,22 +60,27 @@ extension KawaiCoordinator {
         let area = window.display.visibleFrame
         let frames = GroupLayoutGeometry.placements(tree, in: area)
         var placed: [(WindowID, CGRect)] = []
+        var attempted: [LiveWindow] = []
         for (member, target) in zip(members, frames) {
-            guard let actual = place(member, in: target.1, scene: scene) else { break }
+            guard let current = self.scene(), let verified = windows.resolve(member.id, in: current),
+                  verified.location == member.location, verified.display.id == member.display.id,
+                  verified.display.visibleFrame == area else { break }
+            attempted.append(member)
+            guard let actual = place(verified, in: target.1, scene: current) else { break }
             placed.append((member.id, actual))
         }
         guard placed.count == members.count, let layout = GroupLayoutGeometry.capture(placed, in: area) else {
-            if let current = self.scene() {
-                for original in members {
-                    guard let verified = windows.resolve(original.id, in: current),
-                          verified.location == original.location, verified.display.id == original.display.id else { continue }
-                    _ = place(verified, in: original.frame, scene: current)
-                }
+            for original in attempted.reversed() {
+                guard let current = self.scene(), let verified = windows.resolve(original.id, in: current),
+                      verified.location == original.location, verified.display.id == original.display.id else { continue }
+                _ = place(verified, in: original.frame, scene: current)
             }
             feedback = "無法在此工作區套用分割比例"
             return
         }
-        if let location = window.location { try? model.setLayout(layout, for: groupID, at: location) }
+        if let location = window.location, (try? model.setLayout(layout, for: groupID, at: location)) != nil {
+            recordRecoveryLayout(groupID, near: window, in: scene, frames: placed, tree: layout)
+        }
         feedback = nil
     }
 
@@ -107,7 +128,11 @@ extension KawaiCoordinator {
                                                                first: vertical ? leading : trailing,
                                                                second: vertical ? trailing : leading,
                                                                ratio: vertical ? geometry.fraction : 1 - geometry.fraction)
-            try? model.setLayout(updated, for: group, at: location)
+            guard let current = model.groups[group] else { return }
+            let frames = members(of: current, near: window, in: scene).map { ($0.id, $0.frame) }
+            guard canEditRecoveryLayout(group, near: window, members: frames.map(\.0), in: scene),
+                  (try? model.setLayout(updated, for: group, at: location)) != nil else { return }
+            recordRecoveryLayout(group, near: window, in: scene, frames: frames, tree: updated)
         }
     }
 

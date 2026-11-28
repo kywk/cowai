@@ -72,56 +72,107 @@ struct LiveWindow {
 final class VisibleWindows {
     private struct Identity: Hashable {
         let handle: FocusWindow
-        let quartzNumber: CGWindowID
         let launchDate: Date?
     }
 
-    // Loaded only for a successfully identified experimental scene.
+    private struct Registration {
+        let identity: Identity
+        var quartzNumber: CGWindowID?
+    }
+
+    // Loaded on demand when experimental desktop identification is enabled.
     private lazy var windowNumbers = ExperimentalWindowNumbers()
     private var ids: [Identity: WindowID] = [:]
-    private var identities: [WindowID: Identity] = [:]
+    private var registrations: [WindowID: Registration] = [:]
 
     func resolve(_ id: WindowID, in scene: DesktopScene) -> LiveWindow? {
-        guard let identity = identities[id], let verified = verify(identity.handle, in: scene),
+        guard let identity = registrations[id]?.identity, let verified = verify(identity.handle, in: scene),
               verified.id == id else { return nil }
         return verified
     }
 
     func verify(_ handle: FocusWindow, in scene: DesktopScene) -> LiveWindow? {
-        let pid = handle.processIdentifier
-        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
-              app.activationPolicy == .regular, !app.isHidden,
-              scene.windowList.contains(where: { $0.pid == pid }),
-              let details = WindowOperations.details(of: handle.element),
-              let quartz = match(handle, frame: details.frame, in: scene),
+        guard let (app, details, quartz) = eligibleWindow(handle, in: scene),
               let display = scene.display(for: scene.flip(quartz.frame)) else { return nil }
 
         let location = scene.location(on: display)
         if scene.spaces.status == .identified, location == nil { return nil }
-        let identity = Identity(handle: handle, quartzNumber: quartz.number, launchDate: app.launchDate)
-        let id = ids[identity] ?? WindowID(processID: pid, token: UUID().uuidString)
-        ids[identity] = id
-        identities[id] = identity
+        let id = register(handle, launchDate: app.launchDate, number: quartz.number)
         return LiveWindow(id: id, handle: handle, display: display, location: location,
                           frame: scene.flip(details.frame), minimumSize: details.minimumSize)
     }
 
+    /// During a display transition an active Quartz window may still have its old coordinates.
+    func displacedWindowOutsideDisplays(_ id: WindowID, in scene: DesktopScene) -> FocusWindow? {
+        guard let registration = registrations[id],
+              let (app, _, quartz) = eligibleWindow(registration.identity.handle, in: scene),
+              app.launchDate == registration.identity.launchDate, registration.quartzNumber == quartz.number,
+              scene.display(for: scene.flip(quartz.frame)) == nil else { return nil }
+        return registration.identity.handle
+    }
+
     func window(at point: CGPoint, in scene: DesktopScene) -> LiveWindow? {
         guard let hit = scene.windowList.first(where: { scene.flip($0.frame).contains(point) }) else { return nil }
+        let bounds = scene.flip(hit.frame)
+        guard point.y >= bounds.maxY - 28 || !bounds.insetBy(dx: 4, dy: 4).contains(point) else { return nil }
         for element in WindowOperations.windows(of: hit.pid) {
             guard let handle = FocusWindow(element: element), let window = verify(handle, in: scene),
-                  identities[window.id]?.quartzNumber == hit.number else { continue }
+                  registrations[window.id]?.quartzNumber == hit.number else { continue }
             return window
         }
         return nil
     }
 
     func forget(processID: pid_t) -> [WindowID] {
-        let expired = identities.keys.filter { $0.processID == processID }
-        for id in expired {
-            if let identity = identities.removeValue(forKey: id) { ids.removeValue(forKey: identity) }
+        forgetMissing(processID: processID, keeping: [])
+    }
+
+    func forgetMissing(processID: pid_t, keeping handles: Set<FocusWindow>) -> [WindowID] {
+        let expired = registrations.compactMap { id, value in
+            id.processID == processID && !handles.contains(value.identity.handle) ? id : nil
         }
+        for id in expired { unregister(id) }
         return expired
+    }
+
+    func recoveryID(for handle: FocusWindow, in app: NSRunningApplication, useWindowNumbers: Bool) -> WindowID {
+        register(handle, launchDate: app.launchDate, number: useWindowNumbers ? windowNumbers?.number(for: handle.element) : nil)
+    }
+
+    func registeredID(for handle: FocusWindow) -> WindowID? {
+        guard let app = NSRunningApplication(processIdentifier: handle.processIdentifier), !app.isTerminated else { return nil }
+        return ids[Identity(handle: handle, launchDate: app.launchDate)]
+    }
+
+    private func register(_ handle: FocusWindow, launchDate: Date?, number: CGWindowID?) -> WindowID {
+        let identity = Identity(handle: handle, launchDate: launchDate)
+        if let id = ids[identity], let registration = registrations[id] {
+            if let previous = registration.quartzNumber, let number, previous != number {
+                unregister(id)
+            } else {
+                if let number { registrations[id]?.quartzNumber = number }
+                return id
+            }
+        }
+        let id = WindowID(processID: handle.processIdentifier, token: UUID().uuidString)
+        ids[identity] = id
+        registrations[id] = Registration(identity: identity, quartzNumber: number)
+        return id
+    }
+
+    private func unregister(_ id: WindowID) {
+        if let registration = registrations.removeValue(forKey: id) { ids.removeValue(forKey: registration.identity) }
+    }
+
+    private func eligibleWindow(_ handle: FocusWindow, in scene: DesktopScene)
+        -> (NSRunningApplication, WindowOperations.Details, DesktopScene.QuartzWindow)? {
+        let pid = handle.processIdentifier
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+              app.activationPolicy == .regular, !app.isHidden,
+              scene.windowList.contains(where: { $0.pid == pid }),
+              let details = WindowOperations.details(of: handle.element),
+              let quartz = match(handle, frame: details.frame, in: scene) else { return nil }
+        return (app, details, quartz)
     }
 
     private func match(_ handle: FocusWindow, frame: CGRect, in scene: DesktopScene) -> DesktopScene.QuartzWindow? {
