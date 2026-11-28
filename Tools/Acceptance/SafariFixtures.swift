@@ -107,8 +107,11 @@ final class SafariFixtures {
             return field
         }
         try require(isOwnedForeground() && AX.equals(AX.focusedElement(app), address), "Address field lost focus")
-        try Input.text(url.absoluteString)
-        try wait.check("local file URL in the owned address field") {
+        let addressWriteStatus = AXUIElementSetAttributeValue(address, kAXValueAttribute as CFString,
+                                                              url.absoluteString as CFString)
+        try require(addressWriteStatus == .success,
+                    "Could not set the loopback URL in the owned Safari address field (AX \(addressWriteStatus.rawValue))")
+        try wait.check("loopback URL in the owned Safari address field") {
             isOwnedForeground() && AX.equals(AX.focusedElement(app), address) && AX.value(address) == url.absoluteString
         }
         try require(isOwnedForeground() && AX.equals(AX.focusedElement(app), address), "Address field lost focus")
@@ -156,18 +159,42 @@ final class SafariFixtures {
 
     func dialog(in page: SafariPage) -> (root: AXUIElement, input: AXUIElement)? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == page.window.pid else { return nil }
+        func containsPrompt(_ root: AXUIElement) -> Bool {
+            AX.first(root, limit: 40) { node in
+                (CFEqual(node, root) || AX.role(node) == kAXStaticTextRole)
+                    && (AX.title(node).contains(page.dialogMessage) || AX.value(node)?.contains(page.dialogMessage) == true)
+            } != nil
+        }
+        let focusedWindow = AX.focusedWindow(app)
         var candidates = AX.sheets(page.window.element)
-        if let focused = AX.focusedWindow(app), AX.hasDialog(focused), !CFEqual(focused, page.window.element) {
+        if let focused = focusedWindow, !CFEqual(focused, page.window.element), AX.hasDialog(focused) {
             candidates.append(focused)
         }
         for root in candidates where AX.pid(root) == page.window.pid {
-            guard AX.first(root, limit: 40, where: {
-                AX.role($0) == kAXStaticTextRole
-                    && (AX.title($0).contains(page.dialogMessage) || AX.value($0)?.contains(page.dialogMessage) == true)
-            }) != nil, let input = AX.first(root, limit: 40, where: { AX.role($0) == kAXTextFieldRole }) else { continue }
+            guard containsPrompt(root), let input = AX.first(root, limit: 40, where: { AX.role($0) == kAXTextFieldRole })
+            else { continue }
             return (root, input)
         }
-        return nil
+
+        // A prompt within the owned window can leave AXFocusedWindow on the standard Safari window.
+        guard AX.equals(focusedWindow, page.window.element), let input = AX.focusedElement(app),
+              AX.pid(input) == page.window.pid, AX.role(input) == kAXTextFieldRole,
+              !CFEqual(input, page.dialogResult) else { return nil }
+        let root = dialogFocusPath(from: input).dropFirst().first { AX.pid($0) == page.window.pid && containsPrompt($0) }
+        return root.map { ($0, input) }
+    }
+
+    func dialogFocusPath(from element: AXUIElement?) -> [AXUIElement] {
+        var next = element
+        var path: [AXUIElement] = []
+        while let node = next, path.count < 8 {
+            let role = AX.role(node)
+            if role == kAXApplicationRole { break }
+            path.append(node)
+            if role == kAXWindowRole { break }
+            next = AX.element(node, kAXParentAttribute)
+        }
+        return path
     }
 
     func cleanup(dialogPage: SafariPage?) -> [String] {
@@ -177,7 +204,8 @@ final class SafariFixtures {
             errors.append("Could not confirm ownership after requesting New Window for \(unconfirmedWindow)")
         }
         if let dialogPage, let ownedDialog = dialog(in: dialogPage) {
-            if AXUIElementPerformAction(ownedDialog.root, kAXCancelAction as CFString) != .success {
+            if AXUIElementPerformAction(ownedDialog.root, kAXCancelAction as CFString) != .success,
+               AX.equals(AX.focusedElement(app), ownedDialog.input) {
                 try? Input.key(kVK_Escape, to: running.processIdentifier)
             }
         }
@@ -240,11 +268,13 @@ final class SafariFixtures {
 final class SafariFocusTrace {
     private let app: AXUIElement
     private let pid: pid_t
+    private let onWindow: (AXUIElement) -> Void
     private var observer: AXObserver?
     private(set) var windows: [AXUIElement] = []
 
-    init(pid: pid_t) {
+    init(pid: pid_t, onWindow: @escaping (AXUIElement) -> Void) {
         self.pid = pid
+        self.onWindow = onWindow
         app = AX.app(pid)
     }
 
@@ -274,6 +304,7 @@ final class SafariFocusTrace {
               let focused = AX.focusedWindow(app), AX.standard(focused), !AX.hasDialog(focused),
               CFEqual(element, focused) || CFEqual(element, app) else { return }
         windows.append(focused)
+        onWindow(focused)
     }
 }
 

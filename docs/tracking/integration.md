@@ -1,5 +1,21 @@
 # 2026-11-28 整合驗收
 
+## 純狀態列版交付
+
+Kawai 使用 macOS 原生狀態項目，從右上方的分割視窗圖示開啟群組、排列及退出指令。App bundle 設定 `LSUIElement=true`，啟動採用 accessory policy。
+
+| 驗收層級 | 結果 |
+|---|---|
+| 實際 app 啟動、再次開啟 | PASS。隔離簽署版啟動與再次開啟均為 PID 66870、accessory policy、零個 AX app 視窗，Dock 未見其 bundle。清理 PASS。 |
+| 實際狀態列選單與 A1–A3 | NOT_RUN。前景為登入視窗，系統未提供該程序的 AX 狀態項目。01743C4B 的 driver 判定桌面已鎖定並停止。需解鎖後從實際狀態項目驗證移除／重加、雙向快捷鍵與 Safari 提示框輸入。 |
+| 舊入口的實際 app | 139783D4 的 A1、A2 完整 PASS。A3 的 Dock、⌘Tab、快速切換 PASS，群組快捷鍵打斷 Safari 提示框 FAIL。修正 `4d54cc6` 通過定向回歸；修正後原生提示框的操作仍待確認。A4、A5、A6 的子案例見下方桌面驗收表。 |
+| 直接協調器 | 沿用上一輪證據。A1、A2 PASS；A3 只確認 Dock 啟用，⌘Tab 前置焦點逾時。 |
+| 合成與環境覆蓋 | 回播涵蓋已選群組內的伴隨視窗、附屬對話框、分割與顯示器拓撲。主機為 macOS 27.2.1 / Swift 6.4.2。macOS 13 實機及 Swift 5.9 編譯器 NOT_RUN。 |
+
+最終整合已執行 `scripts/test.sh`，四個測試執行單元共 35 項通過（7＋8＋9＋11）。`scripts/build-app.sh` 的 release bundle 通過 `codesign --verify --deep --strict`，已確認 `LSUIElement=true` 及打包圖示與來源一致。[狀態列啟動、再次開啟與測試紀錄](devlog/2026-11-28-status-item.md)
+
+## 交接基線 6bdb3fc
+
 環境為 arm64、macOS 27.2.1、Swift 6.4.2、一台顯示器。以 Swift 5 語言模式編譯，部署目標 macOS 13。此輪未在 macOS 13 或 Swift 5.9 編譯器重測。
 
 | 案例 | 實機結果 |
@@ -14,3 +30,30 @@
 Swift 整合測試共 29 項通過，含核心 8、排列 7、復原 8、應用整合 6。建置所得 app 通過 ad hoc 簽章驗證。GUI 使用終端機直接啟動隔離副本；Finder 啟動的副本仍回報缺少輔助使用權限。測試工具已確認清除本輪建立的視窗。
 
 下一輪應先重現浮動面板移除操作與快捷鍵後文字輸入，再驗證伴隨視窗啟用後的群組選取。完整 A1–A3 仍是日用版的驗收條件。[GUI 重現方式](../../Tools/Acceptance/README.md) · [桌面與重啟實測](devlog/host-ax-probe.md)
+
+## 本輪重現與隔離環境
+
+macOS 27.2.1（26B131）、arm64、Swift 6.4.2。實際 app 使用同一個 Safari 程序的兩個文件窗及同一個 AppKit 程序的兩個伴隨窗。單一內建顯示器，工作區 1440 × 870，各顯示器獨立空間關閉。
+
+| 路徑 | 本輪觀察 |
+|---|---|
+| 原版 Kawai / terminal-host | 修正測試頁導航後，DD2FAFFA 成功建立兩組各兩窗。A1 移除後 B 仍為二；A2 點選雙向 PASS，快捷鍵至 B 後文字逾時；A3 在 Companion B 焦點逾時。清理 PASS。 |
+| Finder 啟動相同隔離副本 | AB8A0645 由 Finder 選取副本後按 ⌘O。已核對程序路徑與 bundle ID，app 選單顯示需要輔助使用權限。Finder 路徑的移窗 NOT_RUN。從終端機直接啟動同一份副本可操作 fixtures。簽章、路徑與人工授權步驟見[主機紀錄](devlog/wave-host.md)。 |
+| 第一版整合 / terminal-host | 5FAE7B01 使用命令列座標點擊，桌面識別未啟用，三案 NOT_RUN。A38051A6 改用原 AXPress 後，A3 的 Dock、⌘Tab、快速回切與回切後輸入 PASS，對話框未開啟；A1 仍為兩窗；A2 的 keyB 未進入任一欄位。兩輪清理 PASS。 |
+| 直接協調器 | 本輪未重跑。交接時的 A1、A2 PASS，以及 A3 的 Dock 通過與 ⌘Tab 準備逾時，詳見上表。 |
+
+A1 的診斷版確認浮動面板收到 Safari B 的視窗 ID。AppKit 還在追蹤已開啟的選單時，AXPress 已返回，但移除回呼尚未執行。回呼執行後人數確實從二降為一。驗收工具現在確認選單已關閉再重開讀值。[面板命令與實機證據](devlog/2026-11-28-wave-panel.md)
+
+A2 的時間線顯示，測試工具插入的選單檢查會改變系統鍵盤焦點。把選單檢查移出連續的切換／輸入操作，並在鍵盤輸入前核對系統焦點後，139783D4 的點選、快捷鍵雙向切換、目標文字、另一欄未變及四窗位置均 PASS。同輪 A1 完整 PASS。A3 的 Dock、⌘Tab、快速 A→B→A 通過；辨識到 Safari A 的提示框後按 B 快捷鍵，Safari B 確實取得焦點，重現產品缺陷。[焦點時間線與對話框回歸](devlog/2026-11-28-wave-focus.md)
+
+### 桌面、並排與復原
+
+| 子案例 | 實際 app 結果 |
+|---|---|
+| A4 兩個桌面與重排 | FAIL。Space 4 左右 60/40 的實際寬度為 864、576。切到 Space 1 後找不到 Kawai 指令入口，未完成上下分割。重排 NOT_RUN，Mission Control 未提供可辨識的縮圖，局部截圖亦不可用。退出後核對原順序為 4、1，當前桌面為 4。 |
+| A5 邊、角與還原 | PASS。Safari 的左半屏與左上角預覽、落點及原框還原均通過。 |
+| A5 拖離 | FAIL。放開前預覽已消失，但等待視窗以原尺寸移動逾時。重測在取得 Safari fixture 的 Quartz 視窗 ID 時受阻。 |
+| A5 分隔線 | PASS。由 50/50 調為 60/40，兩個 Safari 文件窗可輸入。切至另一組後刻意改動矩形，回切後恢復 864、576 的寬度與正確焦點。 |
+| A5 跨螢幕、A6 實體拔插 | NOT_RUN，主機只連接內建螢幕。A6 的重啟、唯一識別與歧義處理沿用交接紀錄。 |
+
+A5 完整測試的 fixture 清理通過。最後的拖離專項重測沒有留下帶本輪標記的 Safari 視窗或測試程序，但 Safari AX 清單由兩窗變一窗，無法確認兩個測試前視窗都仍存在。其後的唯讀查核仍可見 Safari 視窗 2088。[Wave 2 環境、實際矩形與重跑方式](devlog/wave-qa.md)
