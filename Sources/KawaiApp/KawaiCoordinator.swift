@@ -22,6 +22,7 @@ final class KawaiCoordinator {
     private lazy var focus = FocusObserver(onEvent: { [weak self] in self?.receive($0) },
                                            onDiagnostic: { [weak self] in self?.receive($0) })
     private var lastUserWindow: FocusWindow?
+    private var observedFocus: [FocusWindow: UInt64] = [:]
     private var unsettledFocus: FocusWindow?
     private var lastReplayedSpace: SpaceID?
     private var terminationToken: NSObjectProtocol?
@@ -60,6 +61,7 @@ final class KawaiCoordinator {
             else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.observedFocus = self.observedFocus.filter { $0.key.processIdentifier != pid }
                 for id in self.windows.forget(processID: pid) { self.tiling.forgetWindow(id) }
             }
         }
@@ -90,8 +92,11 @@ final class KawaiCoordinator {
             dragMonitoring = false
             return
         }
-        try? focus.start()
-        if !dragMonitoring { retryDragMonitoring() }
+        if !focus.isRunning {
+            try? focus.start()
+            lastUserWindow = focus.currentFocusedWindow() ?? lastUserWindow
+        }
+        retryDragMonitoring()
     }
 
     func retryDragMonitoring() {
@@ -194,11 +199,18 @@ final class KawaiCoordinator {
             }
             scope = .native(location.spaceID)
         } else {
-            scope = .visibleOperation
+            scope = .visibleOperation(SpaceID("visible:\(UUID().uuidString)"))
         }
-        updateWorkspace(in: scope, for: group, scene: scene)
-        guard let plan = model.handle(.shortcut(groupID), at: Self.now) else {
+        let recent = updateWorkspace(in: scope, for: group, scene: scene)
+        let preferred: SwitchPlan?
+        if case .visibleOperation = scope, let recent {
+            preferred = model.handle(.focus(.window(recent), origin: .user), at: Self.now)
+        } else {
+            preferred = nil
+        }
+        guard let plan = preferred ?? model.handle(.shortcut(groupID), at: Self.now) else {
             feedback = "此群組沒有可驗證的可見視窗"
+            clearWorkspace()
             return
         }
         execute(plan, in: scope, scene: scene, initialFocus: handle)
@@ -242,6 +254,7 @@ final class KawaiCoordinator {
             cancelSwitch(as: .applicationActivated)
         case .windowFocused(let window):
             lastUserWindow = window
+            observedFocus[window] = Self.now
             userFocused(window)
         case .expectedWindowFocused:
             break
@@ -285,14 +298,13 @@ final class KawaiCoordinator {
 
     private enum SwitchScope {
         case native(SpaceID)
-        case visibleOperation
+        case visibleOperation(SpaceID)
 
         // This key is only used for a single explicit command. No desktop is identified
         // and no configuration is stored under it.
         var id: SpaceID {
             switch self {
-            case .native(let id): return id
-            case .visibleOperation: return SpaceID("visible-operation")
+            case .native(let id), .visibleOperation(let id): return id
             }
         }
 
@@ -304,15 +316,21 @@ final class KawaiCoordinator {
         }
     }
 
+    @discardableResult
     private func updateWorkspace(in scope: SwitchScope, for group: WindowGroup, scene: DesktopScene,
-                                 including target: LiveWindow? = nil) {
+                                 including target: LiveWindow? = nil) -> WindowID? {
         var observations: [WindowID: WindowObservation] = [:]
+        var recent: (id: WindowID, time: UInt64)?
         for id in group.members {
             let window = id == target?.id ? target : windows.resolve(id, in: scene)
             guard let window, scope.includes(window) else { continue }
             observations[id] = WindowObservation(spaceID: scope.id, displayID: window.location?.displayID)
+            if let time = observedFocus[window.handle], recent.map({ time > $0.time }) ?? true {
+                recent = (id, time)
+            }
         }
         model.handle(.workspaceChanged(WorkspaceSnapshot(activeSpaceID: scope.id, windows: observations)), at: Self.now)
+        return recent?.id
     }
 
     private func execute(_ plan: SwitchPlan, in scope: SwitchScope, scene: DesktopScene, initialFocus: FocusWindow?) {
@@ -340,6 +358,7 @@ final class KawaiCoordinator {
                 executingID = nil
                 executor = nil
                 initiatingFocus = nil
+                if case .visibleOperation = scope { clearWorkspace() }
             }
         }
 
@@ -385,6 +404,7 @@ final class KawaiCoordinator {
             guard await Self.nextEvent(milliseconds: 25), current() else { return }
             if focus.currentFocusedWindow() == target.handle {
                 model.handle(.completed(plan.id, focusedWindow: target.id), at: Self.now)
+                observedFocus[target.handle] = Self.now
                 lastReplayedSpace = target.location?.spaceID
                 feedback = partial ? "部分視窗無法完全套用配置" : nil
                 return
@@ -405,12 +425,16 @@ final class KawaiCoordinator {
     func cancelSwitch(as observation: FocusObservation) {
         model.handle(.focus(observation, origin: .user), at: Self.now)
         stopExecution()
+        clearWorkspace()
     }
 
     private func invalidateWorkspace() {
         cancelSwitch(as: .unresolved)
-        model.handle(.workspaceChanged(WorkspaceSnapshot(activeSpaceID: nil, windows: [:])), at: Self.now)
         tiling.cancelDrag()
+    }
+
+    private func clearWorkspace() {
+        model.handle(.workspaceChanged(WorkspaceSnapshot(activeSpaceID: nil, windows: [:])), at: Self.now)
     }
 
     private func stopExecution() {

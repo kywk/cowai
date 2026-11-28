@@ -1,6 +1,5 @@
 import AppKit
 import KawaiCore
-import KawaiFocus
 
 @main
 @MainActor
@@ -66,7 +65,7 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         addTilingCommands(to: GroupMenu.subMenu("視窗排列", in: menu), focused: focused)
         let toggle = GroupMenu.add("實驗性原生桌面識別", to: menu) { app.toggleExperimentalSpaces() }
         toggle.state = app.state.experimentalSpaces ? .on : .off
-        toggle.toolTip = "使用 macOS 私有 API 辨識本次登入的桌面並啟用自動切組。"
+        toggle.toolTip = "使用 macOS 私有 API 辨識桌面，啟用自動切組與本次執行期間的配置。"
         switch app.spaceStatus {
         case .identified: label("依原生桌面儲存配置", in: menu)
         case .settling: label("正在確認目前桌面…", in: menu)
