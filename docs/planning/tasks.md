@@ -15,3 +15,12 @@
 [驗收結果與待辦](../tracking/integration.md)
 
 [下一輪 PM 交接任務與啟動 prompt](pm-handoff.md)
+
+## 本輪實機整合
+
+| Wave | Herdr worker（GPT-6.2-Sol max） | 負責範圍 | 驗收 |
+|---|---|---|---|
+| 1 | t1f kawai-panel · task/panel | 面板命令、KawaiMenu 與 A1 定向測試 | 兩組各兩窗，移除 B 後剩一窗，原窗可輸入，再加入恢復兩窗 |
+| 1 | t1g kawai-focus · task/focus | A2/A3 共用協調器、焦點觀測及定向測試 | 雙向快捷鍵、輸入、四窗位置、伴隨視窗、啟用與對話框 |
+| 1 | t1h kawai-host · task/host | 唯一桌面操作者，prepare.sh 與 wave-host 實驗紀錄 | 實際 app 基線及 Finder／terminal-host 的 AX 結果 |
+| 2 | t1j kawai-native-qa · task/native-qa | Wave 1 釋放桌面後操作，Tools/Acceptance 與 wave-qa 實驗紀錄 | A4 重排、A5 拖曳與分隔線、A5/A6 第二螢幕子案例 |
