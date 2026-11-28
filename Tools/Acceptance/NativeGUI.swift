@@ -192,14 +192,25 @@ struct QuartzWindow {
     let frame: CGRect
 
     static func onScreen() -> [QuartzWindow] {
-        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        return (info as? [[String: Any]] ?? []).compactMap { row in
+        read([.optionOnScreenOnly, .excludeDesktopElements]) ?? []
+    }
+
+    static func layerZeroWindows(for pid: pid_t) -> [QuartzWindow]? {
+        read(.optionAll)?.filter { $0.pid == pid && $0.layer == 0 }
+    }
+
+    private static func read(_ options: CGWindowListOption) -> [QuartzWindow]? {
+        guard let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return rows.compactMap { row in
             guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue,
                   let bounds = row[kCGWindowBounds as String] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: bounds), !frame.isEmpty,
-                  ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0 else { return nil }
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            if options.contains(.optionOnScreenOnly) {
+                guard !frame.isEmpty, ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0
+                else { return nil }
+            }
             return QuartzWindow(id: id, pid: pid, layer: layer, frame: frame)
         }
     }
@@ -218,11 +229,19 @@ struct FixtureWindow {
         NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && AX.equals(AX.focusedWindow(app), element)
     }
 
-    static func identify(_ element: AXUIElement, pid: pid_t, label: String) -> FixtureWindow? {
-        guard AX.pid(element) == pid, AX.standard(element), let frame = AX.frame(element) else { return nil }
-        let matches = QuartzWindow.onScreen().filter { $0.pid == pid && $0.layer == 0 && $0.frame.near(frame) }
-        guard matches.count == 1, let match = matches.first else { return nil }
-        return FixtureWindow(label: label, element: element, pid: pid, id: match.id)
+    static func identify(_ element: AXUIElement, pid: pid_t, label: String,
+                         excluding existingIDs: Set<CGWindowID> = []) -> FixtureWindow? {
+        guard AX.pid(element) == pid, AX.standard(element), let frame = AX.frame(element),
+              let id = matchingID(in: QuartzWindow.onScreen(), pid: pid, frame: frame, excluding: existingIDs)
+        else { return nil }
+        return FixtureWindow(label: label, element: element, pid: pid, id: id)
+    }
+
+    static func matchingID(in windows: [QuartzWindow], pid: pid_t, frame: CGRect,
+                           excluding existingIDs: Set<CGWindowID>) -> CGWindowID? {
+        let matches = windows.filter { $0.pid == pid && $0.layer == 0 && $0.frame.near(frame) }
+        guard matches.count == 1, let id = matches.first?.id, !existingIDs.contains(id) else { return nil }
+        return id
     }
 
     func click(_ target: AXUIElement) throws {
