@@ -1,6 +1,6 @@
 import AppKit
 import Carbon
-import KawaiTiling
+import CowaiTiling
 
 struct TilingCommand {
     let title: String

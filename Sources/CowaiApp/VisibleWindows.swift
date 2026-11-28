@@ -1,9 +1,9 @@
 import AppKit
 import ApplicationServices
-import KawaiCore
-import KawaiFocus
-import KawaiSpaces
-import KawaiTiling
+import CowaiCore
+import CowaiFocus
+import CowaiSpaces
+import CowaiTiling
 
 struct DesktopScene {
     struct QuartzWindow {

@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
-@testable import KawaiApp
-import KawaiCore
-import KawaiRecovery
+@testable import CowaiApp
+import CowaiCore
+import CowaiRecovery
 import Testing
 
 @MainActor
@@ -21,7 +21,7 @@ struct RecoveryIntegrationTests {
         let bytes = try Data(contentsOf: store.fileURL)
 
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
-        let coordinator = KawaiCoordinator(store: AppStateStore(defaults: defaults), recoveryStore: store)
+        let coordinator = CowaiCoordinator(store: AppStateStore(defaults: defaults), recoveryStore: store)
         coordinator.recordRecoveryGroups()
 
         #expect(coordinator.recovery.saved == nil)
@@ -87,7 +87,7 @@ struct RecoveryIntegrationTests {
     }
 
     private func temporaryStore() -> RecoveryStore {
-        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("kawai-recovery-\(UUID().uuidString)")
+        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("cowai-recovery-\(UUID().uuidString)")
             .appendingPathComponent("recovery.json")
         return RecoveryStore(fileURL: fileURL)
     }

@@ -1,8 +1,8 @@
 import AppKit
-import KawaiCore
-import KawaiTiling
+import CowaiCore
+import CowaiTiling
 
-extension KawaiCoordinator {
+extension CowaiCoordinator {
     func capture(_ group: GroupID, near id: WindowID) {
         guard let scene = scene(), let window = windows.resolve(id, in: scene),
               capture(group, near: window, in: scene, saveFramesWithoutPanes: false) else {

@@ -1,7 +1,7 @@
 import AppKit
-import KawaiCore
-import KawaiRecovery
-import KawaiSpaces
+import CowaiCore
+import CowaiRecovery
+import CowaiSpaces
 
 /// A managed Space ID can address a layout only while this process owns the observer.
 enum RecoveryLocation: Hashable {

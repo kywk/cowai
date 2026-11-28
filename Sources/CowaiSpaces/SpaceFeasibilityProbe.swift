@@ -1,11 +1,11 @@
-#if KAWAI_SPACES_PROBE
+#if COWAI_SPACES_PROBE
 import AppKit
 import Darwin
 
 @main
 @MainActor
 private final class SpaceFeasibilityProbe {
-    private static let usage = "Usage: kawai-spaces-probe [--experimental-skylight] [--watch]"
+    private static let usage = "Usage: cowai-spaces-probe [--experimental-skylight] [--watch]"
     private let mode: SpaceObserver.Mode
     private let timestamp = ISO8601DateFormatter()
     private var lastSnapshot: SpaceSnapshot?

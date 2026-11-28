@@ -1,5 +1,5 @@
 import Testing
-import KawaiCore
+import CowaiCore
 
 struct GroupSwitchReplayTests {
     private let a = GroupID("A")

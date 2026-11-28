@@ -1,5 +1,5 @@
 import CoreGraphics
-import KawaiCore
+import CowaiCore
 
 enum GroupLayoutGeometry {
     private static let tolerance: CGFloat = 1

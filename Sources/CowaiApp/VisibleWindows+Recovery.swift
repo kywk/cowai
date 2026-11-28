@@ -1,8 +1,8 @@
 import AppKit
 import ApplicationServices
-import KawaiCore
-import KawaiFocus
-import KawaiRecovery
+import CowaiCore
+import CowaiFocus
+import CowaiRecovery
 
 struct RecoveryCensus {
     var windows: [WindowID: ObservedRecoveryWindow] = [:]

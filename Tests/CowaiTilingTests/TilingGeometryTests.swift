@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import KawaiTiling
+@testable import CowaiTiling
 
 struct TilingGeometryTests {
     private let display = TilingDisplay(id: 1, frame: CGRect(x: -1200, y: -20, width: 1200, height: 950),

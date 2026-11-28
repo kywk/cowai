@@ -1,9 +1,9 @@
 import AppKit
-import KawaiCore
-import KawaiFocus
-import KawaiRecovery
+import CowaiCore
+import CowaiFocus
+import CowaiRecovery
 
-extension KawaiCoordinator {
+extension CowaiCoordinator {
     func startRecovery() {
         guard recovery.saved != nil, recovery.task == nil else { return }
         recovery.task = Task { [weak self] in

@@ -1,13 +1,13 @@
 import AppKit
 import ApplicationServices
-import KawaiCore
-import KawaiFocus
-import KawaiRecovery
-import KawaiSpaces
-import KawaiTiling
+import CowaiCore
+import CowaiFocus
+import CowaiRecovery
+import CowaiSpaces
+import CowaiTiling
 
 @MainActor
-final class KawaiCoordinator {
+final class CowaiCoordinator {
     private let store: AppStateStore
     let recovery: CoordinatorRecovery
     private(set) var state: AppState
@@ -156,7 +156,7 @@ final class KawaiCoordinator {
             lastUserWindow = current
             return current
         }
-        // The naming dialog can leave Kawai frontmost until the next app selection.
+        // The naming dialog can leave cowai frontmost until the next app selection.
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() ? lastUserWindow : nil
     }
 

@@ -14,7 +14,7 @@ enum Wave2Case: String {
 @main
 struct Wave2 {
     @MainActor static func main() {
-        let usage = "Usage after the GUI lease: kawai-wave2 --gui-lease a4|a4-layouts|a5|a5-drag-away"
+        let usage = "Usage after the GUI lease: cowai-wave2 --gui-lease a4|a4-layouts|a5|a5-drag-away"
         let args = CommandLine.arguments.dropFirst()
         if Array(args) == ["--help"] { log(usage); return }
         guard args.count == 2, args.first == "--gui-lease", let name = args.last,
@@ -58,7 +58,7 @@ final class Wave2Session {
     let wait: Wait
     private(set) var workArea = CGRect.zero
     private(set) var screen = CGRect.zero
-    private(set) var kawaiPID: pid_t = 0
+    private(set) var cowaiPID: pid_t = 0
 
     private let build: URL
     private let token = String(UUID().uuidString.prefix(8))
@@ -79,16 +79,16 @@ final class Wave2Session {
             switch test {
             case .a4, .a4Layouts:
                 let desktops = try NativeDesktops(wait: wait)
-                let menu = try startKawai(needDrag: false)
+                let menu = try startCowai(needDrag: false)
                 status = exerciseDesktops(desktops, menu: menu, checkReorder: test == .a4)
             case .a5:
-                let menu = try startKawai(needDrag: true)
+                let menu = try startCowai(needDrag: true)
                 let browsers = try openSafari()
                 let companions = try openCompanions("drag", frames: [relative(0.68, 0.12, 0.28, 0.46),
                                                                        relative(0.70, 0.37, 0.28, 0.46)])
                 status = exerciseDrags(browsers, companions: companions, menu: menu)
             case .a5DragAway:
-                try launchKawai()
+                try launchCowai()
                 status = exerciseDragAway(appKit: {
                     try openCompanions("drag-away", frames: [relative(0.05, 0.12, 0.54, 0.60)])[0]
                 }, safari: {
@@ -146,25 +146,25 @@ final class Wave2Session {
                     "Could not clear the Wave 2 preferences")
     }
 
-    private func launchKawai() throws {
+    private func launchCowai() throws {
         try clearIsolation()
         resetIsolation = true
-        kawaiPID = try launch("Kawai Wave 2.app", executable: "Kawai", id: waveID)
+        cowaiPID = try launch("cowai Wave 2.app", executable: "cowai", id: waveID)
     }
 
-    private func startKawai(needDrag: Bool) throws -> KawaiMenu {
-        try launchKawai()
-        let menu = KawaiMenu(pid: kawaiPID, wait: wait)
+    private func startCowai(needDrag: Bool) throws -> CowaiMenu {
+        try launchCowai()
+        let menu = CowaiMenu(pid: cowaiPID, wait: wait)
         let titles = try menu.inspect { $0.map(AX.title) }
-        try require(!titles.contains("開啟輔助使用權限…"), "Grant the prepared Wave 2 Kawai copy Accessibility access")
+        try require(!titles.contains("開啟輔助使用權限…"), "Grant the prepared Wave 2 cowai copy Accessibility access")
         if needDrag {
-            try require(!titles.contains("啟用拖曳監聽…"), "Enable Input Monitoring for the prepared Wave 2 Kawai copy")
+            try require(!titles.contains("啟用拖曳監聽…"), "Enable Input Monitoring for the prepared Wave 2 cowai copy")
         }
         try menu.perform(["實驗性原生桌面識別"])
         pump(0.45)
         try menu.inspect { items in
             try require(items.contains { AX.title($0) == "依原生桌面儲存配置" },
-                        "Kawai could not identify the current native desktop")
+                        "cowai could not identify the current native desktop")
         }
         return menu
     }
@@ -192,7 +192,7 @@ final class Wave2Session {
         let pid = try launch("Companion.app", executable: "Companion", id: companionID,
                              arguments: ["--acceptance-token", runToken])
         return try zip(["A", "B"], frames).map { side, frame in
-            let title = "Kawai Acceptance \(runToken) Companion \(side)"
+            let title = "cowai Acceptance \(runToken) Companion \(side)"
             let element = try wait.until(title) { AX.windows(AX.app(pid))?.first { AX.title($0) == title } }
             try AX.place(element, frame)
             let window = try wait.until("window ID for \(title)") {
@@ -212,7 +212,7 @@ final class Wave2Session {
             throw AcceptanceError("Open Safari on the current desktop before A5")
         }
         _ = AXUIElementSetMessagingTimeout(AX.app(browser.processIdentifier), 0.35)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("kawai-wave2-\(UUID())")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cowai-wave2-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         safariDirectory = directory
         let fixtures = try SafariFixtures(running: browser, directory: directory, token: token, wait: wait)
@@ -225,7 +225,7 @@ final class Wave2Session {
                 log("Fixture \(window.label) pid=\(window.pid) window=\(window.id) frame=\(try frameOf(window))")
                 return Pane(window: window, editor: page.editor)
             } catch {
-                let label = "Kawai Acceptance \(token) Safari \(side)"
+                let label = "cowai Acceptance \(token) Safari \(side)"
                 let element = AX.windows(fixtures.app)?.first { AX.title($0).contains(label) }
                 let visible = QuartzWindow.onScreen().filter { $0.pid == browser.processIdentifier && $0.layer == 0 }
                 log("A5 Safari \(side) setup AX=\(String(describing: element.flatMap(AX.frame))) "
@@ -259,7 +259,7 @@ final class Wave2Session {
         try wait.check("focus in \(pane.window.label)") { pane.window.isFocused }
     }
 
-    func add(_ pane: Pane, to group: String, count: Int, menu: KawaiMenu) throws {
+    func add(_ pane: Pane, to group: String, count: Int, menu: CowaiMenu) throws {
         try focus(pane)
         try menu.perform([groupItem(group, count), "將目前視窗加入此群組"])
     }
@@ -310,7 +310,7 @@ final class Wave2Session {
         var errors: [String] = []
         for process in owned where process.isRunning { process.terminate() }
         do {
-            try wait.check("owned Kawai and companion processes to exit", cleanup: true) { self.owned.allSatisfy { !$0.isRunning } }
+            try wait.check("owned cowai and companion processes to exit", cleanup: true) { self.owned.allSatisfy { !$0.isRunning } }
             if resetIsolation { try clearIsolation() }
         } catch { errors.append(String(describing: error)) }
         errors += safari?.cleanup(dialogPage: nil) ?? []

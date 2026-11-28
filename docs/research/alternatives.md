@@ -1,6 +1,6 @@
 # 競品與開發方向
 
-| 工具 | 可借鑑的能力 | 對 Kawai 的意義 |
+| 工具 | 可借鑑的能力 | 對 cowai 的意義 |
 |---|---|---|
 | Shoji | 開窗自動入格、關窗補位、滿格堆疊，Setups 可叫回多螢幕排列。 | 適合作為後續自動排列的互動參考。[官網](https://shojimac.com/) |
 | BetterStage | Stage 橫跨顯示器，每個原生桌面可維持自己的窗格；專用切換器能定位群組內視窗。 | 最接近目標。優先用相同的兩個 Safari 視窗測試 Dock、原生切換器與專用切換器的差異。[Stages](https://betterstage.app/docs/stages) |

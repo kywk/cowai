@@ -1,6 +1,6 @@
 import ApplicationServices
 import Testing
-@testable import KawaiApp
+@testable import CowaiApp
 
 struct WindowDialogTests {
     @Test func standardWindowWithAttachedSheetProtectsInput() {

@@ -1,4 +1,4 @@
-# Kawai 開發規範
+# cowai 開發規範
 
 視窗行為以 docs/requirements/spec.md 為準。修改分組或焦點流程時，依 docs/guides/acceptance.md 驗證同一 app 的兩個視窗分屬不同群組。
 

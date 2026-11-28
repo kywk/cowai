@@ -2,16 +2,16 @@ import AppKit
 import ApplicationServices
 import Carbon
 
-struct KawaiStatusUnavailable: Error, CustomStringConvertible {
+struct CowaiStatusUnavailable: Error, CustomStringConvertible {
     let reason: String
 
     var description: String {
-        "\(reason). Reveal the menu bar or use a display with room for the Kawai status item."
+        "\(reason). Reveal the menu bar or use a display with room for the cowai status item."
     }
 }
 
 @MainActor
-final class KawaiMenu {
+final class CowaiMenu {
     private static let createCommand = "建立群組…"
     private let pid: pid_t
     private let app: AXUIElement
@@ -29,11 +29,11 @@ final class KawaiMenu {
 
     func perform(_ path: [String]) throws {
         let command = path.joined(separator: " / ")
-        log("Kawai command \(command)")
+        log("cowai command \(command)")
         try withMenu { menu in
             let item = try item(at: path, in: menu)
             try require(AX.get(item, kAXEnabledAttribute, as: Bool.self) == true,
-                        "Kawai menu command disabled: \(command)")
+                        "cowai menu command disabled: \(command)")
             try AX.perform(kAXPressAction, on: item)
             pump(0.2)
         }
@@ -41,7 +41,7 @@ final class KawaiMenu {
 
     func create(_ name: String) throws {
         try perform([Self.createCommand])
-        let controls = try wait.until("Kawai naming dialog") {
+        let controls = try wait.until("cowai naming dialog") {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid,
                   let dialog = AX.focusedWindow(app),
                   AX.title(dialog) == "建立群組" || AX.first(dialog, limit: 30, where: {
@@ -59,11 +59,11 @@ final class KawaiMenu {
         if !AX.equals(AX.focusedElement(app), field) {
             _ = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         }
-        try wait.check("Kawai name field focus") { isNamingDialogFrontmost() && AX.equals(AX.focusedElement(app), field) }
+        try wait.check("cowai name field focus") { isNamingDialogFrontmost() && AX.equals(AX.focusedElement(app), field) }
         try Input.text(name)
-        try wait.check("typed Kawai group name") { isNamingDialogFrontmost() && AX.value(field) == name }
+        try wait.check("typed cowai group name") { isNamingDialogFrontmost() && AX.value(field) == name }
         try AX.perform(kAXPressAction, on: save)
-        try wait.check("Kawai naming dialog to close") { !AX.equals(AX.focusedWindow(app), dialog) }
+        try wait.check("cowai naming dialog to close") { !AX.equals(AX.focusedWindow(app), dialog) }
     }
 
     func checkShortcut(group: String, slot: Int) throws {
@@ -89,7 +89,7 @@ final class KawaiMenu {
         var extrasResult = AXError.noValue
         let status: AXUIElement
         do {
-            status = try wait.until("Kawai status item") {
+            status = try wait.until("cowai status item") {
                 var value: CFTypeRef?
                 extrasResult = AXUIElementCopyAttributeValue(app, kAXExtrasMenuBarAttribute as CFString, &value)
                 guard extrasResult == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
@@ -97,17 +97,17 @@ final class KawaiMenu {
                 }
                 return AX.children(value as! AXUIElement).first {
                     AX.pid($0) == pid && [kAXMenuBarItemRole, kAXButtonRole].contains(AX.role($0))
-                        && (AX.get($0, kAXIdentifierAttribute, as: String.self) == "KawaiStatusItem"
-                            || AX.title($0) == "Kawai"
-                            || AX.get($0, kAXDescriptionAttribute, as: String.self) == "Kawai"
-                            || AX.get($0, kAXHelpAttribute, as: String.self) == "Kawai 視窗群組")
+                        && (AX.get($0, kAXIdentifierAttribute, as: String.self) == "CowaiStatusItem"
+                            || AX.title($0) == "cowai"
+                            || AX.get($0, kAXDescriptionAttribute, as: String.self) == "cowai"
+                            || AX.get($0, kAXHelpAttribute, as: String.self) == "cowai 視窗群組")
                 }
             }
         } catch {
             guard !wait.interrupted, NSRunningApplication(processIdentifier: pid)?.isTerminated == false else {
                 throw error
             }
-            throw KawaiStatusUnavailable(reason: "macOS exposed no owned Kawai status item (pid \(pid), AXExtrasMenuBar \(extrasResult.rawValue))")
+            throw CowaiStatusUnavailable(reason: "macOS exposed no owned cowai status item (pid \(pid), AXExtrasMenuBar \(extrasResult.rawValue))")
         }
 
         func visibleMenu() -> AXUIElement? {
@@ -129,16 +129,16 @@ final class KawaiMenu {
             }
         }
         if pressed == .success || pressed == .cannotComplete {
-            if let menu = try? wait.until("Kawai status menu after \(action)", timeout: 1.5, visibleMenu) {
+            if let menu = try? wait.until("cowai status menu after \(action)", timeout: 1.5, visibleMenu) {
                 return (menu, status)
             }
-            try require(!wait.interrupted, "Interrupted opening Kawai's status menu")
+            try require(!wait.interrupted, "Interrupted opening cowai's status menu")
         }
         guard let point = verifiedPoint(for: status) else {
-            throw KawaiStatusUnavailable(reason: "Kawai status item has no verified on-screen hit after \(action) returned \(pressed.rawValue)")
+            throw CowaiStatusUnavailable(reason: "cowai status item has no verified on-screen hit after \(action) returned \(pressed.rawValue)")
         }
         try Input.click(point)
-        return (try wait.until("Kawai status menu after a verified click", visibleMenu), status)
+        return (try wait.until("cowai status menu after a verified click", visibleMenu), status)
     }
 
     private func isShowing(_ menu: AXUIElement, from entry: AXUIElement) -> Bool {
@@ -170,7 +170,7 @@ final class KawaiMenu {
     private func item(at path: [String], in root: AXUIElement) throws -> AXUIElement {
         var menu = root
         for (index, title) in path.enumerated() {
-            let item = try wait.until("Kawai menu item \(title)", timeout: 2) {
+            let item = try wait.until("cowai menu item \(title)", timeout: 2) {
                 AX.children(menu).first { AX.pid($0) == pid && AX.title($0) == title }
             }
             if index == path.count - 1 { return item }
@@ -182,11 +182,11 @@ final class KawaiMenu {
             } else {
                 try AX.perform(kAXPressAction, on: item)
             }
-            menu = try wait.until("Kawai submenu \(title)", timeout: 2) {
+            menu = try wait.until("cowai submenu \(title)", timeout: 2) {
                 AX.children(item).first { AX.pid($0) == pid && AX.role($0) == kAXMenuRole }
             }
         }
-        throw AcceptanceError("Missing Kawai menu path")
+        throw AcceptanceError("Missing cowai menu path")
     }
 
     private func dismiss(_ menu: AXUIElement, from entry: AXUIElement) throws {
@@ -200,6 +200,6 @@ final class KawaiMenu {
                 try Input.key(kVK_Escape, to: pid)
             }
         }
-        try wait.check("Kawai status menu to close", timeout: 2) { !isShowing(menu, from: entry) }
+        try wait.check("cowai status menu to close", timeout: 2) { !isShowing(menu, from: entry) }
     }
 }

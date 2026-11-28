@@ -1,6 +1,6 @@
-# Kawai
+# cowai
 
-Kawai 是開發中的 macOS 選單列視窗管理工具。你可以把編輯器和一個 Safari 文件視窗放在開發組，再把另一個 Safari 視窗和備忘錄放在寫作組。選到寫作組的 Safari 時，備忘錄一起回到前景，鍵盤仍可直接在 Safari 輸入。每個原生桌面各自保留分割方式。
+cowai 是開發中的 macOS 選單列視窗管理工具。你可以把編輯器和一個 Safari 文件視窗放在開發組，再把另一個 Safari 視窗和備忘錄放在寫作組。選到寫作組的 Safari 時，備忘錄一起回到前景，鍵盤仍可直接在 Safari 輸入。每個原生桌面各自保留分割方式。
 
 ## 啟動與操作
 
@@ -8,14 +8,14 @@ Kawai 是開發中的 macOS 選單列視窗管理工具。你可以把編輯器�
 
 ```sh
 scripts/build-app.sh
-open .build/Kawai.app
+open .build/cowai.app
 ```
 
 1. 點選單列的分割視窗圖示，依提示授予輔助使用權限。要使用拖曳預覽時，依選單提示啟用輸入監聽。
 2. 開啟「實驗性原生桌面識別」以使用每桌面配置與焦點自動切組。此選項使用唯讀 SkyLight 私有介面；公開模式支援在目前可見視窗上的手動操作。
 3. 建立群組後，先點要加入的視窗，再從該群組選單選「將目前視窗加入此群組」。同一個 Safari 程序的兩個視窗可以分屬不同組。
 4. 在群組的「此顯示器的配置」選左右均分、左右 60/40 或上下均分，亦可記錄現有窗格。新群組依可用序號分配 ⌃⌥1 到 ⌃⌥9，可從群組選單修改。
-5. 單窗操作從「視窗排列」選取，選單會顯示可用快捷鍵。以 ⌃⌥ 加方向鍵做半屏排列。
+5. 單窗操作可直接從主選單選取，例如「半屏 → 左」或「還原」，選單會顯示可用快捷鍵。以 ⌃⌥ 加方向鍵做半屏排列。
 
 執行 `scripts/test.sh` 可跑整合套件；指定 `--filter` 可只跑一項測試。實機驗收的步驟及涵蓋範圍列於下方文件。
 
@@ -33,9 +33,11 @@ open .build/Kawai.app
 以整合版 `scripts/build-app.sh` 產生的 app 準備驗收工具，再從已授權的桌面終端機執行輸出的命令。
 
 ```bash
-Tools/Acceptance/prepare.sh .build/Kawai.app
+Tools/Acceptance/prepare.sh .build/cowai.app
 ```
 
 工具以兩個同程序的 Safari 視窗與兩個 AppKit 測試視窗驗證 A1、A2、A3 及 A5 的半屏和還原。執行條件與結果說明見 [GUI 驗收工具](Tools/Acceptance/README.md)。
 
-Kawai 常駐 macOS 選單列，從圖示選單的「結束 Kawai」可退出。重啟後，Kawai 會依文件識別重新綁定視窗；遇到多個可能的視窗，可在「重新綁定視窗」中手動指定。只有取得穩定桌面 UUID 的配置能跨程序復原。[整合驗收結果](docs/tracking/integration.md)
+cowai 常駐 macOS 選單列，從圖示選單的「結束 cowai」可退出。重啟後，cowai 會依文件識別重新綁定視窗；遇到多個可能的視窗，可在「重新綁定視窗」中手動指定。只有取得穩定桌面 UUID 的配置能跨程序復原。[整合驗收結果](docs/tracking/integration.md)
+
+專案原名 Kawai。cowai 沿用原有的 bundle identifier、群組設定與配置檔路徑，歷史驗收紀錄保留當時使用的名稱。

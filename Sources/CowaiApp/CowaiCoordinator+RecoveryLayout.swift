@@ -1,9 +1,9 @@
 import AppKit
-import KawaiCore
-import KawaiRecovery
-import KawaiSpaces
+import CowaiCore
+import CowaiRecovery
+import CowaiSpaces
 
-extension KawaiCoordinator {
+extension CowaiCoordinator {
     func canEditRecoveryLayout(_ group: GroupID, near window: LiveWindow, members: [WindowID],
                                in scene: DesktopScene) -> Bool {
         guard let location = scene.recoveryLocation(on: window.display) else { return true }

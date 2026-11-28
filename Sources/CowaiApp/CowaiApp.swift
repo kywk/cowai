@@ -1,12 +1,12 @@
 import AppKit
-import KawaiCore
+import CowaiCore
 
 @main
 @MainActor
-struct KawaiApp {
+struct CowaiApp {
     static func main() {
         let app = NSApplication.shared
-        let delegate = KawaiMenuApp()
+        let delegate = CowaiMenuApp()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         withExtendedLifetime(delegate) { app.run() }
@@ -14,22 +14,22 @@ struct KawaiApp {
 }
 
 @MainActor
-private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let coordinator = KawaiCoordinator(store: AppStateStore())
+private final class CowaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let coordinator = CowaiCoordinator(store: AppStateStore())
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Kawai") {
+        if let image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "cowai") {
             image.isTemplate = true
             item.button?.image = image
         } else {
-            item.button?.title = "Kawai"
+            item.button?.title = "cowai"
         }
-        item.button?.setAccessibilityLabel("Kawai")
-        item.button?.setAccessibilityIdentifier("KawaiStatusItem")
-        item.button?.toolTip = "Kawai 視窗群組"
-        let menu = NSMenu(title: "Kawai")
+        item.button?.setAccessibilityLabel("cowai")
+        item.button?.setAccessibilityIdentifier("CowaiStatusItem")
+        item.button?.toolTip = "cowai 視窗群組"
+        let menu = NSMenu(title: "cowai")
         menu.autoenablesItems = false
         menu.delegate = self
         item.menu = menu
@@ -50,7 +50,7 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         menu.removeAllItems()
         if let feedback = app.feedback { label(feedback, in: menu) }
         if !app.isTrusted {
-            GroupMenu.add("開啟輔助使用權限…", to: menu) { app.requestAccess() }
+            GroupMenu.add("開啟輔助使用權限…", to: menu, symbol: "accessibility") { app.requestAccess() }
         } else if !app.dragMonitoring {
             GroupMenu.add("啟用拖曳監聽…", to: menu) { app.requestDragAccess() }
         }
@@ -66,7 +66,8 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         app.addRecoveryMenu(to: menu, focused: handle)
 
         menu.addItem(.separator())
-        addTilingCommands(to: GroupMenu.subMenu("視窗排列", in: menu), focused: focused)
+        addTilingCommands(to: menu, focused: focused)
+        menu.addItem(.separator())
         let toggle = GroupMenu.add("實驗性原生桌面識別", to: menu) { app.toggleExperimentalSpaces() }
         toggle.state = app.state.experimentalSpaces ? .on : .off
         toggle.toolTip = "使用 macOS 私有 API 辨識桌面，啟用自動切組與配置復原。"
@@ -77,7 +78,7 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         }
 
         menu.addItem(.separator())
-        let quit = GroupMenu.add("結束 Kawai", to: menu) { NSApp.terminate(nil) }
+        let quit = GroupMenu.add("結束 cowai", to: menu) { NSApp.terminate(nil) }
         quit.keyEquivalent = "q"
         quit.keyEquivalentModifierMask = .command
     }
@@ -117,7 +118,13 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         for (title, commands) in TilingCommand.sections {
             let target = title.map { GroupMenu.subMenu($0, in: menu) } ?? menu
             for command in commands {
-                let item = GroupMenu.add(command.title, to: target, enabled: focused != nil) {
+                let symbol: String?
+                switch command.action {
+                case .maximize: symbol = "arrow.up.left.and.arrow.down.right"
+                case .restore: symbol = "arrow.uturn.backward"
+                default: symbol = nil
+                }
+                let item = GroupMenu.add(command.title, to: target, enabled: focused != nil, symbol: symbol) {
                     if let focused { app.tiling.perform(command.action, on: focused.tiling) }
                 }
                 if app.registeredTilingKeys[command.hotKey] != nil {

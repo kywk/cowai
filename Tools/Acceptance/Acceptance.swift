@@ -24,8 +24,8 @@ struct Acceptance {
             return
         }
         if args == ["--help"] {
-            log("Run kawai-acceptance from the directory produced by Tools/Acceptance/prepare.sh.")
-            log("Use --finder-host to wait for an operator to open the prepared Kawai app in Finder.")
+            log("Run cowai-acceptance from the directory produced by Tools/Acceptance/prepare.sh.")
+            log("Use --finder-host to wait for an operator to open the prepared cowai app in Finder.")
             log("Use --a1-only to run the membership case or --groups-only to run A1–A3.")
             log("Use --a3-only to trace Safari activation and the owned prompt.")
             log("Use --replay-focus to verify editor readback with synthetic data.")
@@ -37,7 +37,7 @@ struct Acceptance {
         let hostFlags: Set<String> = ["--finder-host", "--terminal-host"]
         guard flags.isSubset(of: Set(options.keys).union(hostFlags)), flags.intersection(hostFlags).count <= 1,
               selected.count <= 1, let executable = Bundle.main.executableURL else {
-            log("Usage: kawai-acceptance [--finder-host | --terminal-host] [--groups-only | --a1-only | --a3-only] | --replay-focus")
+            log("Usage: cowai-acceptance [--finder-host | --terminal-host] [--groups-only | --a1-only | --a3-only] | --replay-focus")
             exit(64)
         }
         let cases = selected.first.flatMap { options[$0] } ?? ["A1", "A2", "A3", "A5"]
@@ -138,15 +138,15 @@ private final class Session {
         var blocker: String?
         do {
             let safariApp = try preflight()
-            let kawai = try launch("Kawai Acceptance.app", id: appID)
-            log("Kawai acceptance pid=\(kawai.processIdentifier)")
-            let menu = KawaiMenu(pid: kawai.processIdentifier, wait: wait)
+            let cowai = try launch("cowai Acceptance.app", id: appID)
+            log("cowai acceptance pid=\(cowai.processIdentifier)")
+            let menu = CowaiMenu(pid: cowai.processIdentifier, wait: wait)
             try menu.inspect { items in
                 try require(!items.contains { AX.title($0) == "開啟輔助使用權限…" },
-                            "The prepared Kawai app needs Accessibility permission")
-                try require(!items.contains { AX.title($0) == Side.a.item(0) }, "The isolated Kawai state was not empty")
+                            "The prepared cowai app needs Accessibility permission")
+                try require(!items.contains { AX.title($0) == Side.a.item(0) }, "The isolated cowai state was not empty")
             }
-            log("Kawai status menu accessible (pid \(kawai.processIdentifier))")
+            log("cowai status menu accessible (pid \(cowai.processIdentifier))")
             try openCompanions()
             if cases.contains("A5") && !runCase("A5", { try tiling(menu) }) {
                 try require(!wait.interrupted, "Interrupted")
@@ -157,7 +157,7 @@ private final class Session {
             pump(0.35)
             try menu.inspect { items in
                 try require(items.contains { AX.title($0) == "依原生桌面儲存配置" },
-                            "Kawai could not identify the current native desktop for focus-driven switching")
+                            "cowai could not identify the current native desktop for focus-driven switching")
             }
             try establishGroups(menu)
             if !cases.contains("A1") || runCase("A1", { try membership(menu) }) {
@@ -186,7 +186,7 @@ private final class Session {
             .resolvingSymlinksInPath()
             .appendingPathComponent(appID, isDirectory: true)
         try require(directory.resolvingSymlinksInPath().path == directory.path,
-                    "The isolated Kawai recovery directory is a symbolic link")
+                    "The isolated cowai recovery directory is a symbolic link")
         let file = directory.appendingPathComponent("recovery.json")
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
     }
@@ -217,7 +217,7 @@ private final class Session {
         guard running.count == 1, let safariApp = running.first, !safariApp.isHidden else {
             throw AcceptanceError("Open Safari on the current desktop before running acceptance")
         }
-        for (name, id) in [("Kawai Acceptance.app", appID), ("Companion.app", companionID)] {
+        for (name, id) in [("cowai Acceptance.app", appID), ("Companion.app", companionID)] {
             try require(Bundle(url: build.appendingPathComponent(name))?.bundleIdentifier == id,
                         "Expected prepared bundle \(name) beside the driver")
         }
@@ -254,10 +254,10 @@ private final class Session {
         launchRequested[id] = url
         if terminalHost && id == appID {
             let child = Process()
-            child.executableURL = url.appendingPathComponent("Contents/MacOS/Kawai")
+            child.executableURL = url.appendingPathComponent("Contents/MacOS/cowai")
             try child.run()
-            log("Kawai launched by the trusted terminal")
-            let app: NSRunningApplication = try wait.until("terminal-launched Kawai") {
+            log("cowai launched by the trusted terminal")
+            let app: NSRunningApplication = try wait.until("terminal-launched cowai") {
                 guard let running = NSRunningApplication(processIdentifier: child.processIdentifier),
                       self.owned(running, id: id, url: url) else { return nil as NSRunningApplication? }
                 return running
@@ -265,7 +265,7 @@ private final class Session {
             launches[id] = .success(app)
             return app
         }
-        if id == appID { log("Kawai launch requested through Launch Services") }
+        if id == appID { log("cowai launch requested through Launch Services") }
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, error in
             DispatchQueue.main.async {
                 if let app { self?.launches[id] = .success(app) }
@@ -289,7 +289,7 @@ private final class Session {
             return windows
         }
         for side in Side.allCases {
-            let label = "Kawai Acceptance \(token) Companion \(side.rawValue)"
+            let label = "cowai Acceptance \(token) Companion \(side.rawValue)"
             guard let element = elements.first(where: { AX.title($0) == label }),
                   let editor = AX.first(element, where: { AX.role($0) == kAXTextFieldRole }) else {
                 throw AcceptanceError("Could not identify the two disposable companion windows")
@@ -304,7 +304,7 @@ private final class Session {
     }
 
     private func openSafari(_ running: NSRunningApplication) throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Kawai Acceptance \(UUID().uuidString)")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cowai Acceptance \(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         temporaryDocuments = directory
         let fixtures = try SafariFixtures(running: running, directory: directory, token: token, wait: wait)
@@ -344,7 +344,7 @@ private final class Session {
             outcomes[id] = .passed
             log("PASS \(id)")
             return true
-        } catch let blocker as KawaiStatusUnavailable {
+        } catch let blocker as CowaiStatusUnavailable {
             outcomes[id] = .notRun
             log("NOT_RUN \(id) \(blocker)")
             return false
@@ -355,7 +355,7 @@ private final class Session {
         }
     }
 
-    private func tiling(_ menu: KawaiMenu) throws {
+    private func tiling(_ menu: CowaiMenu) throws {
         let originals = try readFrames(Side.allCases.map { companion($0).window })
         let middle = workArea.midX.rounded()
         let left = CGRect(x: workArea.minX, y: workArea.minY, width: middle - workArea.minX, height: workArea.height)
@@ -381,7 +381,7 @@ private final class Session {
         log("Both halves accepted typing and returned to their original frames")
     }
 
-    private func establishGroups(_ menu: KawaiMenu) throws {
+    private func establishGroups(_ menu: CowaiMenu) throws {
         for side in Side.allCases { try menu.create(side.name) }
         try groupState(menu, a: 0, b: 0)
         for side in Side.allCases {
@@ -393,7 +393,7 @@ private final class Session {
         try groupState(menu, a: 2, b: 2)
     }
 
-    private func membership(_ menu: KawaiMenu) throws {
+    private func membership(_ menu: CowaiMenu) throws {
         try select(page(.b))
         let target = page(.b).window
         log("A1 removal target \(target.label) pid=\(target.pid) window=\(target.id)")
@@ -416,7 +416,7 @@ private final class Session {
         log("Groups A and B each have one Safari window and one companion. Removed Safari B accepted typing while A stayed selected")
     }
 
-    private func switching(_ menu: KawaiMenu) throws {
+    private func switching(_ menu: CowaiMenu) throws {
         let trace: SafariFocusTrace?
         do {
             trace = try startSafariFocusTrace()
@@ -464,7 +464,7 @@ private final class Session {
         }
     }
 
-    private func activationAndDialog(_ menu: KawaiMenu) throws {
+    private func activationAndDialog(_ menu: CowaiMenu) throws {
         guard let safari else { throw AcceptanceError("Safari fixtures unavailable") }
         let trace = try startSafariFocusTrace()
         defer { trace.stop() }
@@ -643,21 +643,21 @@ private final class Session {
         }
     }
 
-    private func focusedAction(_ menu: KawaiMenu, _ path: [String], on window: FixtureWindow) throws {
-        try require(window.isFocused && !AX.hasDialog(window.element), "Focus is outside \(window.label) before Kawai action")
+    private func focusedAction(_ menu: CowaiMenu, _ path: [String], on window: FixtureWindow) throws {
+        try require(window.isFocused && !AX.hasDialog(window.element), "Focus is outside \(window.label) before cowai action")
         try menu.perform(path)
     }
 
-    private func groupState(_ menu: KawaiMenu, a: Int, b: Int, active: Side? = nil) throws {
+    private func groupState(_ menu: CowaiMenu, a: Int, b: Int, active: Side? = nil) throws {
         try menu.inspect { items in
             for (side, count) in [(Side.a, a), (Side.b, b)] {
                 guard let item = items.first(where: { AX.title($0) == side.item(count) }) else {
                     let observed = items.map(AX.title).filter { $0.hasPrefix("Acceptance ") }
-                    throw AcceptanceError("Expected \(side.item(count)). Kawai displayed \(observed)")
+                    throw AcceptanceError("Expected \(side.item(count)). cowai displayed \(observed)")
                 }
                 if let active {
                     let mark: String = AX.get(item, kAXMenuItemMarkCharAttribute) ?? ""
-                    try require((!mark.isEmpty) == (active == side), "Expected group \(active.rawValue) selected in Kawai")
+                    try require((!mark.isEmpty) == (active == side), "Expected group \(active.rawValue) selected in cowai")
                 }
             }
         }

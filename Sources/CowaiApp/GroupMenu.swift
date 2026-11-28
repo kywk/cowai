@@ -1,5 +1,5 @@
 import AppKit
-import KawaiCore
+import CowaiCore
 
 /// Build a fresh menu on each opening so actions capture the selected window's context.
 @MainActor
@@ -12,7 +12,7 @@ enum GroupMenu {
                          remove: @escaping () -> Void,
                          select: @escaping (GroupID) -> Void,
                          addOptions: (WindowGroup, NSMenu) -> Void) {
-        add("建立群組…", to: menu) {
+        add("建立群組…", to: menu, symbol: "rectangle.stack.badge.plus") {
             if let name = askName("建立群組") { create(name) }
         }
         for group in groups.sorted(by: { ($0.name, $0.id.rawValue) < ($1.name, $1.id.rawValue) }) {
@@ -34,9 +34,10 @@ enum GroupMenu {
     }
 
     @discardableResult
-    static func add(_ title: String, to menu: NSMenu, enabled: Bool = true,
+    static func add(_ title: String, to menu: NSMenu, enabled: Bool = true, symbol: String? = nil,
                     perform: @escaping () -> Void) -> NSMenuItem {
         let item = CommandItem(title, perform: perform)
+        if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
         item.isEnabled = enabled
         menu.addItem(item)
         return item

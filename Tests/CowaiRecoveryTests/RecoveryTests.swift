@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
-import KawaiRecovery
+import CowaiRecovery
 import Testing
 
-@Suite struct KawaiRecoveryTests {
+@Suite struct CowaiRecoveryTests {
     private let safari = "com.apple.Safari"
     private let notes = "com.apple.Notes"
     private let external = CGRect(x: -1600, y: -96, width: 1600, height: 1200)

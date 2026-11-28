@@ -1,7 +1,7 @@
 import CoreGraphics
-import KawaiCore
+import CowaiCore
 import Testing
-@testable import KawaiApp
+@testable import CowaiApp
 
 struct GroupLayoutGeometryTests {
     private let first = WindowID(processID: 42, token: "first")

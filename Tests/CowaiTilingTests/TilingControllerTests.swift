@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-import KawaiTiling
+import CowaiTiling
 
 struct TilingControllerTests {
     @MainActor
