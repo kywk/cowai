@@ -2,6 +2,12 @@ import AppKit
 import ApplicationServices
 import Carbon
 
+enum AcceptanceResult: Int32 {
+    case passed = 0
+    case failed = 1
+    case notRun = 2
+}
+
 struct AcceptanceError: Error, CustomStringConvertible {
     let description: String
 

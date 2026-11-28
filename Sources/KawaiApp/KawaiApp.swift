@@ -17,7 +17,6 @@ struct KawaiApp {
 private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let coordinator = KawaiCoordinator(store: AppStateStore())
     private var statusItem: NSStatusItem?
-    private var commandPanel: NSPanel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -27,6 +26,8 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         } else {
             item.button?.title = "Kawai"
         }
+        item.button?.setAccessibilityLabel("Kawai")
+        item.button?.setAccessibilityIdentifier("KawaiStatusItem")
         item.button?.toolTip = "Kawai 視窗群組"
         let menu = NSMenu(title: "Kawai")
         menu.autoenablesItems = false
@@ -34,40 +35,6 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         item.menu = menu
         statusItem = item
         coordinator.start()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self, (self.statusItem?.button?.window?.frame.height ?? 0) < 1 else { return }
-            self.showCommandPanel()
-        }
-    }
-
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showCommandPanel()
-        return true
-    }
-
-    private func showCommandPanel() {
-        if let commandPanel { commandPanel.orderFrontRegardless(); return }
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 210, height: 54),
-                            styleMask: [.titled, .closable, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
-        panel.title = "Kawai"
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.level = .floating
-        panel.collectionBehavior = [.moveToActiveSpace]
-        let button = NSPopUpButton(frame: NSRect(x: 12, y: 12, width: 186, height: 30), pullsDown: true)
-        let menu = NSMenu(title: "Kawai 指令")
-        menu.autoenablesItems = false
-        menu.delegate = self
-        menu.addItem(withTitle: "群組與視窗排列", action: nil, keyEquivalent: "")
-        button.menu = menu
-        button.setAccessibilityLabel("Kawai 指令")
-        panel.contentView?.addSubview(button)
-        if let area = NSScreen.main?.visibleFrame {
-            panel.setFrameTopLeftPoint(NSPoint(x: area.maxX - 222, y: area.maxY - 12))
-        }
-        commandPanel = panel
-        panel.orderFrontRegardless()
     }
 
     func applicationWillTerminate(_ notification: Notification) { coordinator.stop() }
@@ -81,9 +48,6 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         let group = focused.flatMap { app.model.group(containing: $0.id) }
 
         menu.removeAllItems()
-        if menu.title == "Kawai 指令" {
-            menu.addItem(withTitle: "群組與視窗排列", action: nil, keyEquivalent: "")
-        }
         if let feedback = app.feedback { label(feedback, in: menu) }
         if !app.isTrusted {
             GroupMenu.add("開啟輔助使用權限…", to: menu) { app.requestAccess() }

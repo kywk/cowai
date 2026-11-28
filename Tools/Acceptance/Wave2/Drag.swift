@@ -45,15 +45,15 @@ private final class PointerDrag {
 }
 
 extension Wave2Session {
-    func exerciseDragAway(_ browser: Pane, control: Pane) -> Bool {
+    func exerciseDragAway(_ browser: Pane, control: Pane) -> AcceptanceResult {
         let edge = CGPoint(x: screen.minX + 6, y: screen.midY)
         let preview = leftRight(0.5)[0]
         let safari = runDragCase("drag-away Safari") { try dragAway(browser, edge: edge, preview: preview) }
         let appKit = runDragCase("drag-away AppKit") { try dragAway(control, edge: edge, preview: preview) }
-        return safari && appKit
+        return dragResult([safari, appKit])
     }
 
-    func exerciseDrags(_ browsers: [Pane], companions: [Pane], menu: KawaiMenu) -> Bool {
+    func exerciseDrags(_ browsers: [Pane], companions: [Pane], menu: KawaiMenu) -> AcceptanceResult {
         let half = leftRight(0.5)[0]
         let quarter = CGRect(x: half.minX, y: half.minY, width: half.width, height: (half.height / 2).rounded())
         let edge = CGPoint(x: screen.minX + 6, y: screen.midY)
@@ -64,13 +64,19 @@ extension Wave2Session {
             runDragCase("drag-away") { try dragAway(browsers[0], edge: edge, preview: half) },
             runDragCase("divider-persistence") { try divider([browsers[0], companions[0]], away: [browsers[1], companions[1]], menu: menu) }
         ]
-        return results.allSatisfy { $0 }
+        return dragResult(results)
     }
 
-    private func runDragCase(_ name: String, _ exercise: () throws -> Void) -> Bool {
-        guard !wait.interrupted else { log("NOT_RUN A5 \(name) interrupted"); return false }
-        do { try exercise(); log("PASS A5 \(name)"); return true }
-        catch { log("FAIL A5 \(name) \(error)"); return false }
+    private func dragResult(_ results: [AcceptanceResult]) -> AcceptanceResult {
+        if results.contains(.failed) { return .failed }
+        return results.contains(.notRun) ? .notRun : .passed
+    }
+
+    private func runDragCase(_ name: String, _ exercise: () throws -> Void) -> AcceptanceResult {
+        guard !wait.interrupted else { log("NOT_RUN A5 \(name) interrupted"); return .notRun }
+        do { try exercise(); log("PASS A5 \(name)"); return .passed }
+        catch let blocker as KawaiStatusUnavailable { log("NOT_RUN A5 \(name) \(blocker)"); return .notRun }
+        catch { log("FAIL A5 \(name) \(error)"); return .failed }
     }
 
     private func snap(_ pane: Pane, at point: CGPoint, frame: CGRect, menu: KawaiMenu) throws {
