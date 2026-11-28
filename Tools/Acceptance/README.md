@@ -27,9 +27,11 @@ The isolated Kawai copy uses `local.kawai.WindowManager.Acceptance`. The driver 
 
 The run prints case results, fixture PIDs and window IDs, geometry and focus evidence, and a cleanup result. Exit status `0` means all targeted cases and cleanup passed, `1` means an assertion or cleanup failed, and `2` means at least one targeted case was blocked. Dependency failures mark downstream cases `NOT_RUN`. AX calls, UI waits, and permission blockers are bounded. The driver leaves any system permission prompt for the host operator to handle.
 
-Cleanup uses captured AX identities to close the run’s Safari windows and verifies the pre-existing Safari windows are present. It terminates the prepared Kawai process and companion and removes the isolated preferences, recovery file, and local documents. Ctrl-C runs cleanup. Keep the prepared binaries for a rerun, or remove the preparation directory after acceptance.
+The driver records Safari’s pre-existing AX windows and layer-zero WindowServer IDs, including off-screen windows. For each fixture it verifies a newly focused AX window and a fresh WindowServer ID before navigating. Cleanup rechecks both identities before closing fixture windows and verifies the pre-existing identities are still present. It terminates the prepared Kawai process and companion and removes the isolated preferences, recovery file, and local documents. Ctrl-C runs cleanup. Keep the prepared binaries for a rerun, or remove the preparation directory after acceptance.
 
-Use `--terminal-host` to launch the staged executable directly from an authorized terminal. This exercises a distinct permission context from Finder launch. Use `--groups-only` to run A1–A3.
+For Finder acceptance, open the prepared bundle from Finder, check the status icon and permissions, then reopen the same bundle to check that it still has a single status item. Quit that copy before starting `kawai-acceptance --finder-host --groups-only`. At the driver’s prompt, open the printed bundle in Finder within 30 seconds. The driver waits for the prepared bundle ID and exact path, then uses that process’s status item for A1–A3.
+
+Use `--terminal-host` to launch the staged executable directly from an authorized terminal. With neither host flag, the driver requests launch through Launch Services. Use `--groups-only` to run A1–A3.
 
 Use `--a1-only` to reproduce the membership case on its own. In a full group run, A1 restores both groups before the shortcut and dialog cases.
 

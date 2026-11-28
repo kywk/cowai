@@ -25,6 +25,7 @@ struct Acceptance {
         }
         if args == ["--help"] {
             log("Run kawai-acceptance from the directory produced by Tools/Acceptance/prepare.sh.")
+            log("Use --finder-host to wait for an operator to open the prepared Kawai app in Finder.")
             log("Use --a1-only to run the membership case or --groups-only to run A1–A3.")
             log("Use --a3-only to trace Safari activation and the owned prompt.")
             log("Use --replay-focus to verify editor readback with synthetic data.")
@@ -33,9 +34,10 @@ struct Acceptance {
         let options = ["--groups-only": ["A1", "A2", "A3"], "--a1-only": ["A1"], "--a3-only": ["A3"]]
         let flags = Set(args)
         let selected = flags.intersection(options.keys)
-        guard flags.isSubset(of: Set(options.keys).union(["--terminal-host"])),
+        let hostFlags: Set<String> = ["--finder-host", "--terminal-host"]
+        guard flags.isSubset(of: Set(options.keys).union(hostFlags)), flags.intersection(hostFlags).count <= 1,
               selected.count <= 1, let executable = Bundle.main.executableURL else {
-            log("Usage: kawai-acceptance [--terminal-host] [--groups-only | --a1-only | --a3-only] | --replay-focus")
+            log("Usage: kawai-acceptance [--finder-host | --terminal-host] [--groups-only | --a1-only | --a3-only] | --replay-focus")
             exit(64)
         }
         let cases = selected.first.flatMap { options[$0] } ?? ["A1", "A2", "A3", "A5"]
@@ -56,7 +58,8 @@ struct Acceptance {
             return source
         }
         let session = Session(build: executable.resolvingSymlinksInPath().deletingLastPathComponent(),
-                              wait: wait, terminalHost: args.contains("--terminal-host"), cases: cases)
+                              wait: wait, finderHost: flags.contains("--finder-host"),
+                              terminalHost: flags.contains("--terminal-host"), cases: cases)
         let status = withExtendedLifetime(signals) { session.run() }
         close(lock)
         exit(status)
@@ -120,10 +123,12 @@ private final class Session {
     private let shortcuts: CGEventFlags = [.maskControl, .maskAlternate]
 
     private let cases: [String]
+    private let finderHost: Bool
     private let terminalHost: Bool
 
-    init(build: URL, wait: Wait, terminalHost: Bool, cases: [String]) {
+    init(build: URL, wait: Wait, finderHost: Bool, terminalHost: Bool, cases: [String]) {
         self.cases = cases
+        self.finderHost = finderHost
         self.terminalHost = terminalHost
         self.build = build
         self.wait = wait
@@ -229,6 +234,19 @@ private final class Session {
 
     private func launch(_ name: String, id: String, arguments: [String] = []) throws -> NSRunningApplication {
         let url = build.appendingPathComponent(name)
+        if finderHost && id == appID {
+            log("Open this prepared copy in Finder within 30 seconds: \(url.path)")
+            let app: NSRunningApplication = try wait.until("Finder handoff for \(id)", timeout: 30) {
+                let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                guard running.count == 1, let app = running.first, !app.isTerminated,
+                      self.owned(app, id: id, url: url) else { return nil }
+                return app
+            }
+            launchRequested[id] = url
+            launches[id] = .success(app)
+            log("Finder handoff pid=\(app.processIdentifier) bundle=\(id) path=\(url.path)")
+            return app
+        }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.addsToRecentItems = false
@@ -247,6 +265,7 @@ private final class Session {
             launches[id] = .success(app)
             return app
         }
+        if id == appID { log("Kawai launch requested through Launch Services") }
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, error in
             DispatchQueue.main.async {
                 if let app { self?.launches[id] = .success(app) }

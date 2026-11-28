@@ -89,10 +89,11 @@ final class Wave2Session {
                 status = exerciseDrags(browsers, companions: companions, menu: menu)
             case .a5DragAway:
                 try launchKawai()
-                let browsers = try openSafari()
-                let companions = try openCompanions("drag-away", frames: [relative(0.04, 0.12, 0.54, 0.60),
-                                                                            relative(0.70, 0.37, 0.28, 0.46)])
-                status = exerciseDragAway(browsers[0], control: companions[0])
+                status = exerciseDragAway(appKit: {
+                    try openCompanions("drag-away", frames: [relative(0.05, 0.12, 0.54, 0.60)])[0]
+                }, safari: {
+                    try openSafari(includeSecondWindow: false)[0]
+                })
             }
         } catch {
             log("NOT_RUN \(test.label) \(error)")
@@ -205,7 +206,7 @@ final class Wave2Session {
         }
     }
 
-    private func openSafari() throws -> [Pane] {
+    private func openSafari(includeSecondWindow: Bool = true) throws -> [Pane] {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari")
         guard running.count == 1, let browser = running.first, !browser.isHidden else {
             throw AcceptanceError("Open Safari on the current desktop before A5")
@@ -216,14 +217,29 @@ final class Wave2Session {
         safariDirectory = directory
         let fixtures = try SafariFixtures(running: browser, directory: directory, token: token, wait: wait)
         safari = fixtures
-        let first = try fixtures.open("A", frame: relative(0.05, 0.12, 0.54, 0.60))
-        let second = try fixtures.open("B", frame: relative(0.10, 0.22, 0.54, 0.60))
+
+        func open(_ side: String, frame: CGRect) throws -> Pane {
+            do {
+                let page = try fixtures.open(side, frame: frame)
+                let window = page.window
+                log("Fixture \(window.label) pid=\(window.pid) window=\(window.id) frame=\(try frameOf(window))")
+                return Pane(window: window, editor: page.editor)
+            } catch {
+                let label = "Kawai Acceptance \(token) Safari \(side)"
+                let element = AX.windows(fixtures.app)?.first { AX.title($0).contains(label) }
+                let visible = QuartzWindow.onScreen().filter { $0.pid == browser.processIdentifier && $0.layer == 0 }
+                log("A5 Safari \(side) setup AX=\(String(describing: element.flatMap(AX.frame))) "
+                    + "on-screen Safari IDs and frames=\(visible.map { "\($0.id) \($0.frame)" })")
+                throw error
+            }
+        }
+
+        let first = try open("A", frame: relative(0.05, 0.12, 0.54, 0.60))
+        guard includeSecondWindow else { return [first] }
+        let second = try open("B", frame: relative(0.10, 0.22, 0.54, 0.60))
         try require(first.window.pid == second.window.pid && first.window.id != second.window.id,
                     "Expected two distinct Safari windows in one process")
-        return try [first, second].map { page in
-            log("Fixture \(page.window.label) pid=\(page.window.pid) window=\(page.window.id) frame=\(try frameOf(page.window))")
-            return Pane(window: page.window, editor: page.editor)
-        }
+        return [first, second]
     }
 
     func relative(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGRect {
@@ -250,24 +266,37 @@ final class Wave2Session {
 
     func groupItem(_ name: String, _ count: Int) -> String { "\(name) (\(count))" }
 
-    func expectFrames(_ panes: [Pane], _ frames: [CGRect], label: String) throws {
-        log("\(label) expected=\(frames)")
+    func expectFrames(_ panes: [Pane], _ frames: [CGRect], label: String, hidden: [Pane] = []) throws {
+        try require(!panes.isEmpty && panes.count == frames.count, "Expected one frame per fixture in \(label)")
+        let ids = panes.map { $0.window.id }
+        let hiddenIDs = Set(hidden.map { $0.window.id })
+        log("\(label) windows=\(ids) expected=\(frames)")
         do {
-            try wait.check(label) {
+            let actual: [CGRect] = try wait.until(label) {
                 let onScreen = QuartzWindow.onScreen()
-                return zip(panes, frames).allSatisfy { pane, frame in
-                    pane.window.frame?.near(frame) == true && onScreen.contains { $0.id == pane.window.id && $0.pid == pane.window.pid }
+                guard hiddenIDs.isDisjoint(with: onScreen.map(\.id)) else { return nil }
+                let measured = panes.compactMap { pane -> CGRect? in
+                    guard onScreen.contains(where: { $0.id == pane.window.id && $0.pid == pane.window.pid && $0.layer == 0 })
+                    else { return nil }
+                    return pane.window.frame
                 }
+                guard measured.count == frames.count, zip(measured, frames).allSatisfy({ $0.near($1) }) else { return nil }
+                return measured
             }
+            log("\(label) actual=\(actual) off-screen fixtures=\(hiddenIDs.sorted())")
         } catch {
-            log("\(label) actual=\(panes.map { $0.window.frame })")
+            let fixtureIDs = hiddenIDs.union(ids)
+            let seen = QuartzWindow.onScreen().map(\.id).filter(fixtureIDs.contains)
+            log("\(label) AX frames=\(panes.map { $0.window.frame }) on-screen fixtures=\(seen) "
+                + "expected off screen=\(hiddenIDs.sorted())")
             throw error
         }
-        log("\(label) actual=\(try panes.map { try frameOf($0.window) })")
     }
 
-    func verifyFocus(_ panes: [Pane]) throws {
-        let pane = try wait.until("focus within the selected fixture pair") { panes.first { $0.window.isFocused } }
+    func verifyFocus(_ panes: [Pane], requireKeyboard: Bool = false) throws {
+        let pane = try wait.until("focus within the selected fixtures") {
+            panes.first { $0.window.isFocused && (!requireKeyboard || AX.keyboardApplicationPID == $0.window.pid) }
+        }
         log("Focus \(pane.window.label) pid=\(pane.window.pid) window=\(pane.window.id)")
     }
 

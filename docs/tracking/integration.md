@@ -1,5 +1,30 @@
 # 2026-11-28 整合驗收
 
+## 本輪原生狀態列驗收
+
+產品基線 `c0d2731`，交接提交 `633a3ed`。Apple M1、macOS 27.2.1（26B131）、Swift 6.4.2，一台內建 Retina LCD（2560 × 1600）、獨立空間關閉。IORegistry 回報桌面鎖定，System Profiler 顯示內建螢幕睡眠。
+
+| 案例與入口 | 結果及證據 |
+|---|---|
+| Finder 開啟、再次開啟與右上角狀態項目 | NOT_RUN。隔離副本位於 `$TMPDIR/kawai-acceptance-build.a8zKhn/Kawai Acceptance.app`，識別碼 `local.kawai.WindowManager.Acceptance`，ad hoc 嚴格簽章驗證 PASS。Finder 啟動的 app AX 權限待驗。 |
+| 新版 A1、A2、A3 | NOT_RUN。`kawai-acceptance --groups-only`，run `2C7C2C5F`，driver 回報 AX=true、postEvents=true，於解鎖檢查結束（退出碼 2），cleanup PASS。未建立 Safari 測試窗、未操作既有窗。成員移除再加入、點選及雙向快捷鍵輸入、Dock／⌘Tab、快速回切與提示框送出均待實測。 |
+| 新版 A4、A5 | NOT_RUN。鎖定期間無法操作兩個桌面、重排或原生拖曳。 |
+| A5 跨螢幕、A6 拔插接回 | NOT_RUN。`system_profiler SPDisplaysDataType` 只列一台內建螢幕。 |
+| 合成回播 | PASS。上述隔離 driver 的 `--replay-focus` 回報 `PASS focus editor readback`。 |
+| 舊入口、直接協調器、舊系統 | 本輪未重跑。歷史結果列於下方。macOS 13、Swift 5.9 仍為 NOT_RUN。 |
+
+### 合回兩個 wave 後
+
+整合版本 `29a64c9`。Wave 1 提交 `9045cf6` 補上 Finder 交接模式與既有 Safari 視窗 ID 核對；Wave 2 提交 `1f5f82b` 更新原生桌面配置叫回、AppKit 先於 Safari 的拖離驗收。兩個 worker 分別使用 t1k、t1m，全程由 PM 持有桌面操作權。[Wave 1 重現與定向驗證](devlog/native-focus.md) · [Wave 2 變更與離線驗證](devlog/native-spaces.md)
+
+| 整合版入口 | 結果 |
+|---|---|
+| `$TMPDIR/kawai-acceptance-build.R3LpTl/kawai-acceptance --finder-host --groups-only` | `E070CF1F`，A1–A3 NOT_RUN。於等待 Finder 啟動之前停在桌面鎖定檢查；cleanup PASS。 |
+| `$TMPDIR/kawai-wave2.vmX6jC/kawai-wave2 --gui-lease a4` | `AC31B6DF`，A4 兩桌配置、往返、重排 NOT_RUN，cleanup PASS。 |
+| 同一 Wave 2 driver，`--gui-lease a5-drag-away` | `BF98CEE2`，AppKit／Safari 拖離 NOT_RUN，cleanup PASS。 |
+
+三次均退出 2，driver AX 與 postEvents 皆為 true，前置檢查期間未新增或關閉 Safari 視窗。實作修改限於驗收工具。最終 `scripts/test.sh` 通過 35/35（7＋8＋9＋11），`scripts/build-app.sh` 與 `codesign --verify --deep --strict .build/Kawai.app` 均退出 0；兩個 wave 的準備腳本均已從整合來源重新編譯、簽署成功。
+
 ## 純狀態列版交付
 
 Kawai 使用 macOS 原生狀態項目，從右上方的分割視窗圖示開啟群組、排列及退出指令。App bundle 設定 `LSUIElement=true`，啟動採用 accessory policy。

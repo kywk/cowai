@@ -20,7 +20,8 @@ final class SafariFixtures {
     private let server = Process()
     private var baseURL: URL!
     private let originalWindows: [AXUIElement]
-    private var created: [(window: AXUIElement, label: String)] = []
+    private let originalIDs: Set<CGWindowID>
+    private var created: [FixtureWindow] = []
     private var unconfirmedWindow: String?
 
     init(running: NSRunningApplication, directory: URL, token: String, wait: Wait) throws {
@@ -28,15 +29,21 @@ final class SafariFixtures {
         self.directory = directory
         self.token = token
         self.wait = wait
-        let app = AX.app(running.processIdentifier)
+        let pid = running.processIdentifier
+        let app = AX.app(pid)
         self.app = app
         originalWindows = try wait.until("Safari AXWindows", timeout: 3) { AX.windows(app) }
+        let originalQuartz = try wait.until("Safari WindowServer baseline", timeout: 3) {
+            QuartzWindow.layerZeroWindows(for: pid)
+        }
+        originalIDs = Set(originalQuartz.map(\.id))
         // Confirm usable AX window handles before opening any documents, when Safari already has windows.
         try require(originalWindows.isEmpty || originalWindows.contains(where: AX.standard),
                     "Safari did not expose any identifiable standard windows")
         try require(originalWindows.isEmpty || QuartzWindow.onScreen().contains {
-            $0.pid == running.processIdentifier && $0.layer == 0
+            $0.pid == pid && $0.layer == 0
         }, "Safari has windows but none are visible on this desktop")
+        log("Safari baseline pid=\(pid) AXWindows=\(originalWindows.count) WindowServer IDs=\(originalIDs.sorted())")
         let output = Pipe()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         server.arguments = ["-u", "-c", """
@@ -79,20 +86,26 @@ final class SafariFixtures {
                         "Safari has a dialog or is full-screen. New Window was skipped")
         }
 
-        let before = try wait.until("Safari windows before ⌘N") { AX.windows(app) }
+        let currentWindows = try wait.until("Safari windows before ⌘N") { AX.windows(app) }
+        let before = currentWindows + originalWindows + created.map(\.element)
+        let beforeQuartz = try wait.until("Safari WindowServer IDs before ⌘N") { QuartzWindow.layerZeroWindows(for: pid) }
+        let existingIDs = originalIDs.union(beforeQuartz.map(\.id)).union(created.map(\.id))
         try require(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                     "Safari lost foreground before New Window")
         try Input.key(kVK_ANSI_N, flags: .maskCommand, to: pid)
         unconfirmedWindow = label
-        let window = try wait.until("one new standard Safari window for \(side)") {
-            guard let after = AX.windows(app) else { return nil as AXUIElement? }
+        let fixture: FixtureWindow = try wait.until("one new focused Safari window with a new WindowServer ID for \(side)") {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let after = AX.windows(app) else { return nil }
             let new = after.filter { candidate in !before.contains { CFEqual($0, candidate) } }
-            guard new.count == 1, let candidate = new.first, AX.pid(candidate) == pid,
-                  AX.standard(candidate) else { return nil }
-            return candidate
+            guard new.count == 1, let candidate = new.first, AX.equals(AX.focusedWindow(app), candidate),
+                  !AX.hasDialog(candidate) else { return nil }
+            return FixtureWindow.identify(candidate, pid: pid, label: "Safari \(side)", excluding: existingIDs)
         }
-        created.append((window, label))
+        let window = fixture.element
+        created.append(fixture)
         unconfirmedWindow = nil
+        log("Owned \(fixture.label) pid=\(pid) window=\(fixture.id) after ⌘N")
 
         func isOwnedForeground() -> Bool {
             NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && AX.equals(AX.focusedWindow(app), window)
@@ -135,8 +148,8 @@ final class SafariFixtures {
             throw AcceptanceError("Missing local page controls in Safari \(side)")
         }
         try AX.place(window, frame)
-        let fixture = try wait.until("on-screen window ID for Safari \(side)") {
-            FixtureWindow.identify(window, pid: pid, label: "Safari \(side)")
+        try wait.check("same on-screen WindowServer ID \(fixture.id) after placing Safari \(side)") {
+            FixtureWindow.identify(window, pid: pid, label: fixture.label)?.id == fixture.id
         }
         return SafariPage(window: fixture, editor: editor, dialogButton: button, dialogResult: result,
                           dialogMessage: dialogMessage)
@@ -209,28 +222,46 @@ final class SafariFixtures {
                 try? Input.key(kVK_Escape, to: running.processIdentifier)
             }
         }
-        for fixture in created.reversed() where !running.isTerminated {
+        let pid = running.processIdentifier
+        for fixture in created.reversed() {
             do {
-                let current = try wait.until("Safari windows for cleanup", timeout: 2, cleanup: true) { AX.windows(app) }
-                guard current.contains(where: { CFEqual($0, fixture.window) }) else { continue }
-                guard AX.pid(fixture.window) == running.processIdentifier,
-                      let close = AX.element(fixture.window, kAXCloseButtonAttribute) else {
+                let present: Bool = try wait.until("Safari cleanup identity \(fixture.id)", timeout: 2, cleanup: true) {
+                    guard !running.isTerminated, let windows = AX.windows(app),
+                          let quartz = QuartzWindow.layerZeroWindows(for: pid) else { return nil }
+                    let ax = windows.first { CFEqual($0, fixture.element) }
+                    let serverWindow = quartz.first { $0.id == fixture.id }
+                    if ax == nil && serverWindow == nil { return false }
+                    guard let ax, AX.pid(ax) == pid, AX.standard(ax), let frame = AX.frame(ax),
+                          serverWindow?.frame.near(frame) == true else { return nil }
+                    return true
+                }
+                guard present else { continue }
+                guard let close = AX.element(fixture.element, kAXCloseButtonAttribute) else {
                     throw AcceptanceError("Owned Safari close button unavailable")
                 }
                 try AX.perform(kAXPressAction, on: close)
-                try wait.check("owned Safari window to close", timeout: 3, cleanup: true) {
-                    running.isTerminated || AX.windows(app)?.contains { CFEqual($0, fixture.window) } == false
+                try wait.check("owned Safari window \(fixture.id) to close", timeout: 3, cleanup: true) {
+                    AX.windows(app)?.contains { CFEqual($0, fixture.element) } == false
+                        && QuartzWindow.layerZeroWindows(for: pid)?.contains { $0.id == fixture.id } == false
                 }
+                log("Closed owned \(fixture.label) pid=\(pid) window=\(fixture.id)")
             } catch {
                 errors.append("\(fixture.label): \(error)")
             }
         }
-        if !originalWindows.isEmpty && !created.isEmpty {
-            let remaining = AX.windows(app)
-            if remaining == nil || originalWindows.contains(where: { original in
-                remaining?.contains { CFEqual($0, original) } != true
-            }) {
-                errors.append("Could not confirm that all \(originalWindows.count) pre-existing Safari windows are still present")
+        if unconfirmedWindow != nil || !created.isEmpty {
+            do {
+                try wait.check("pre-existing Safari AX and WindowServer identities", timeout: 3, cleanup: true) {
+                    guard !running.isTerminated, let remaining = AX.windows(app),
+                          let quartz = QuartzWindow.layerZeroWindows(for: pid) else { return false }
+                    return originalWindows.allSatisfy { original in remaining.contains { CFEqual($0, original) } }
+                        && originalIDs.isSubset(of: quartz.map(\.id))
+                }
+                log("Safari preserved pid=\(pid) AXWindows=\(originalWindows.count) WindowServer IDs=\(originalIDs.sorted())")
+            } catch {
+                let observed = QuartzWindow.layerZeroWindows(for: pid)?.map(\.id).sorted()
+                errors.append("Could not verify \(originalWindows.count) pre-existing Safari AX windows and WindowServer IDs "
+                    + "\(originalIDs.sorted()). Current WindowServer IDs=\(observed.map(String.init(describing:)) ?? "unavailable")")
             }
         }
         return errors
