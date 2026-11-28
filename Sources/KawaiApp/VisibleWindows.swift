@@ -108,6 +108,8 @@ final class VisibleWindows {
 
     func window(at point: CGPoint, in scene: DesktopScene) -> LiveWindow? {
         guard let hit = scene.windowList.first(where: { scene.flip($0.frame).contains(point) }) else { return nil }
+        let bounds = scene.flip(hit.frame)
+        guard point.y >= bounds.maxY - 28 || !bounds.insetBy(dx: 4, dy: 4).contains(point) else { return nil }
         for element in WindowOperations.windows(of: hit.pid) {
             guard let handle = FocusWindow(element: element), let window = verify(handle, in: scene),
                   identities[window.id]?.quartzNumber == hit.number else { continue }

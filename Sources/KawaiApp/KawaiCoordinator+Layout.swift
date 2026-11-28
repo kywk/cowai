@@ -44,17 +44,20 @@ extension KawaiCoordinator {
         let area = window.display.visibleFrame
         let frames = GroupLayoutGeometry.placements(tree, in: area)
         var placed: [(WindowID, CGRect)] = []
+        var attempted: [LiveWindow] = []
         for (member, target) in zip(members, frames) {
-            guard let actual = place(member, in: target.1, scene: scene) else { break }
+            guard let current = self.scene(), let verified = windows.resolve(member.id, in: current),
+                  verified.location == member.location, verified.display.id == member.display.id,
+                  verified.display.visibleFrame == area else { break }
+            attempted.append(member)
+            guard let actual = place(verified, in: target.1, scene: current) else { break }
             placed.append((member.id, actual))
         }
         guard placed.count == members.count, let layout = GroupLayoutGeometry.capture(placed, in: area) else {
-            if let current = self.scene() {
-                for original in members {
-                    guard let verified = windows.resolve(original.id, in: current),
-                          verified.location == original.location, verified.display.id == original.display.id else { continue }
-                    _ = place(verified, in: original.frame, scene: current)
-                }
+            for original in attempted.reversed() {
+                guard let current = self.scene(), let verified = windows.resolve(original.id, in: current),
+                      verified.location == original.location, verified.display.id == original.display.id else { continue }
+                _ = place(verified, in: original.frame, scene: current)
             }
             feedback = "無法在此工作區套用分割比例"
             return
