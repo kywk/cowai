@@ -12,6 +12,7 @@ final class NativeDesktops {
 
     private let wait: Wait
     private let observer = SpaceObserver(mode: .experimentalSkyLight)
+    private let displayID: CGDirectDisplayID
     private let original: Reading
     let first: NativeSpaceID
     let second: NativeSpaceID
@@ -25,8 +26,10 @@ final class NativeDesktops {
 
     init(wait: Wait) throws {
         self.wait = wait
+        displayID = CGMainDisplayID()
         let snapshot = observer.snapshot()
-        guard let original = Self.read(snapshot), let index = original.order.firstIndex(of: original.current) else {
+        guard let original = Self.read(snapshot, displayID: displayID),
+              let index = original.order.firstIndex(of: original.current) else {
             throw AcceptanceError("A4 needs an identified native desktop on the primary display (\(snapshot.status.rawValue))")
         }
         guard let neighbor = [index + 1, index - 1].first(where: {
@@ -40,14 +43,13 @@ final class NativeDesktops {
         report("original", original)
     }
 
-    private static func read(_ snapshot: SpaceSnapshot) -> Reading? {
-        let displayID = CGMainDisplayID()
+    private static func read(_ snapshot: SpaceSnapshot, displayID: CGDirectDisplayID) -> Reading? {
         guard let key = snapshot.layoutKey(for: displayID),
               let display = snapshot.displays.first(where: { $0.id == displayID }) else { return nil }
         return Reading(current: key.spaceID, spaces: display.orderedSpaces)
     }
 
-    private func sample() -> Reading? { Self.read(observer.snapshot()) }
+    private func sample() -> Reading? { Self.read(observer.snapshot(), displayID: displayID) }
 
     private func report(_ label: String, _ reading: Reading) {
         let identities = reading.order.map { "\($0.managedID)/\($0.reportedUUID?.uuidString ?? "session")" }
@@ -68,7 +70,17 @@ final class NativeDesktops {
             self.sample().flatMap { $0.current == target && $0.order == expected ? $0 : nil }
         }
         pump(0.65)
+        try confirm(target, reordered: reordered)
         report("switched", arrived)
+    }
+
+    func confirm(_ target: NativeSpaceID, reordered: Bool = false) throws {
+        let order = reordered ? swapped : original.order
+        let reading = sample()
+        guard let reading, reading.current == target, reading.order == order else {
+            if let reading { report("unexpected desktop state", reading) }
+            throw AcceptanceError("Expected active desktop \(target.managedID) in order \(order.map(\.managedID)) on display \(displayID)")
+        }
     }
 
     func reorder() throws {
@@ -138,6 +150,13 @@ final class NativeDesktops {
     }
 }
 
+private struct DesktopLayout {
+    let space: NativeSpaceID
+    let panes: [Pane]
+    let frames: [CGRect]
+    let command: String
+}
+
 extension Wave2Session {
     func exerciseDesktops(_ desktops: NativeDesktops, menu: KawaiMenu, checkReorder: Bool) -> AcceptanceResult {
         let group = "Wave 2 Spaces"
@@ -145,30 +164,39 @@ extension Wave2Session {
         do {
             try desktops.visit(desktops.first)
             try menu.create(group)
-            let leftRight = leftRight(0.6)
-            let first = try openCompanions("60-40", frames: [relative(0.10, 0.15, 0.38, 0.36), relative(0.53, 0.25, 0.38, 0.36)])
-            try installLayout(first, group: group, startingCount: 0, command: "左右 60/40", frames: leftRight, menu: menu)
+            let first = DesktopLayout(space: desktops.first, panes: try openCompanions("60-40", frames: [
+                relative(0.10, 0.15, 0.38, 0.36), relative(0.53, 0.25, 0.38, 0.36)
+            ]), frames: leftRight(0.6), command: "左右 60/40")
+            try desktops.confirm(first.space)
+            try installLayout(first, group: group, startingCount: 0, menu: menu)
 
             try desktops.visit(desktops.second)
             let height = (workArea.height / 2).rounded()
-            let topBottom = [CGRect(x: workArea.minX, y: workArea.minY, width: workArea.width, height: height),
-                             CGRect(x: workArea.minX, y: workArea.minY + height, width: workArea.width, height: workArea.height - height)]
-            let second = try openCompanions("top-bottom", frames: [relative(0.14, 0.07, 0.38, 0.34), relative(0.46, 0.56, 0.38, 0.34)])
-            try installLayout(second, group: group, startingCount: 2, command: "上下均分", frames: topBottom, menu: menu)
+            let topBottom = [
+                CGRect(x: workArea.minX, y: workArea.minY, width: workArea.width, height: height),
+                CGRect(x: workArea.minX, y: workArea.minY + height, width: workArea.width, height: workArea.height - height)
+            ]
+            let second = DesktopLayout(space: desktops.second, panes: try openCompanions("top-bottom", frames: [
+                relative(0.14, 0.07, 0.38, 0.34), relative(0.46, 0.56, 0.38, 0.34)
+            ]), frames: topBottom, command: "上下均分")
+            try desktops.confirm(second.space)
+            try installLayout(second, group: group, startingCount: first.panes.count, menu: menu)
 
             for trip in 1...3 {
-                try desktops.visit(desktops.first)
-                try verifyDesktop(first, frames: leftRight, hidden: second, label: "A4 trip \(trip) 60/40")
-                try desktops.visit(desktops.second)
-                try verifyDesktop(second, frames: topBottom, hidden: first, label: "A4 trip \(trip) top/bottom")
+                for (layout, hidden) in [(first, second), (second, first)] {
+                    try desktops.visit(layout.space)
+                    try verifyDesktop(layout, hidden: hidden, on: desktops, label: "A4 trip \(trip)")
+                }
             }
-            log("PASS A4 independent desktop layouts and three round trips")
+            try replayLayout(second, hidden: first, on: desktops, group: group, menu: menu)
+            try desktops.visit(first.space)
+            try replayLayout(first, hidden: second, on: desktops, group: group, menu: menu)
+            log("PASS A4 three round trips and group recall on both desktops")
             if checkReorder {
-                try desktops.visit(desktops.first)
                 try desktops.reorder()
-                try replayLayout(second, frames: topBottom, hidden: first, group: group, menu: menu)
+                try replayLayout(second, hidden: first, on: desktops, group: group, menu: menu, reordered: true)
                 try desktops.visit(desktops.first, reordered: true)
-                try replayLayout(first, frames: leftRight, hidden: second, group: group, menu: menu)
+                try replayLayout(first, hidden: second, on: desktops, group: group, menu: menu, reordered: true)
                 try desktops.visit(desktops.second, reordered: true)
             } else {
                 log("NOT_RUN A4 Mission Control reorder in a4-layouts mode")
@@ -190,31 +218,35 @@ extension Wave2Session {
         return result
     }
 
-    private func installLayout(_ panes: [Pane], group: String, startingCount: Int,
-                               command: String, frames: [CGRect], menu: KawaiMenu) throws {
-        for (index, pane) in panes.enumerated() { try add(pane, to: group, count: startingCount + index, menu: menu) }
-        try focus(panes[0])
-        try menu.perform([groupItem(group, startingCount + panes.count), "此顯示器的配置", command])
-        try expectFrames(panes, frames, label: "A4 initial \(command)")
+    private func installLayout(_ layout: DesktopLayout, group: String, startingCount: Int, menu: KawaiMenu) throws {
+        for (index, pane) in layout.panes.enumerated() { try add(pane, to: group, count: startingCount + index, menu: menu) }
+        try focus(layout.panes[0])
+        try menu.perform([groupItem(group, startingCount + layout.panes.count), "此顯示器的配置", layout.command])
+        try expectFrames(layout.panes, layout.frames, label: "A4 initial \(layout.command) desktop=\(layout.space.managedID)")
     }
 
-    private func verifyDesktop(_ panes: [Pane], frames: [CGRect], hidden: [Pane], label: String) throws {
-        try wait.check("opposite desktop fixture windows off screen") {
-            let onScreen = Set(QuartzWindow.onScreen().map(\.id))
-            return hidden.allSatisfy { !onScreen.contains($0.window.id) }
-        }
-        try expectFrames(panes, frames, label: label)
+    private func verifyDesktop(_ layout: DesktopLayout, hidden: DesktopLayout, on desktops: NativeDesktops,
+                               label: String, reordered: Bool = false) throws {
+        let label = "\(label) \(layout.command) desktop=\(layout.space.managedID)"
+        try expectFrames(layout.panes, layout.frames, label: label, hidden: hidden.panes)
+        try desktops.confirm(layout.space, reordered: reordered)
+        let focused = layout.panes.first { $0.window.isFocused }?.window.id
+        log("\(label) keyboard PID=\(AX.keyboardApplicationPID ?? 0) focused fixture=\(String(describing: focused))")
     }
 
-    private func replayLayout(_ panes: [Pane], frames: [CGRect], hidden: [Pane], group: String, menu: KawaiMenu) throws {
-        let label = "A4 reordered \(panes[0].window.label)"
-        try verifyDesktop(panes, frames: frames, hidden: hidden, label: label)
-        try focus(panes[0])
-        let displaced = frames[0].insetBy(dx: 30, dy: 0)
-        try AX.place(panes[0].window.element, displaced)
-        try expectFrames([panes[0]], [displaced], label: "\(label) displaced first pane")
-        try menu.perform([groupItem(group, 4), "切換至此群組"])
-        try verifyDesktop(panes, frames: frames, hidden: hidden, label: "\(label) reapplied")
-        try verifyFocus(panes)
+    private func replayLayout(_ layout: DesktopLayout, hidden: DesktopLayout, on desktops: NativeDesktops,
+                              group: String, menu: KawaiMenu, reordered: Bool = false) throws {
+        let phase = reordered ? "A4 reordered recall" : "A4 round-trip recall"
+        try verifyDesktop(layout, hidden: hidden, on: desktops, label: phase, reordered: reordered)
+        try focus(layout.panes[0])
+        var displaced = layout.frames
+        displaced[0] = displaced[0].insetBy(dx: 30, dy: 0)
+        try AX.place(layout.panes[0].window.element, displaced[0])
+        try expectFrames(layout.panes, displaced, label: "\(phase) displaced first pane", hidden: hidden.panes)
+        try desktops.confirm(layout.space, reordered: reordered)
+        try menu.perform([groupItem(group, layout.panes.count + hidden.panes.count), "切換至此群組"])
+        try verifyDesktop(layout, hidden: hidden, on: desktops, label: "\(phase) reapplied", reordered: reordered)
+        try verifyFocus(layout.panes, requireKeyboard: true)
+        try desktops.confirm(layout.space, reordered: reordered)
     }
 }
