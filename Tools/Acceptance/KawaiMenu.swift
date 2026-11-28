@@ -27,11 +27,23 @@ final class KawaiMenu {
             let item = try item(at: path, in: menu)
             try require(AX.get(item, kAXEnabledAttribute, as: Bool.self) == true,
                         "Kawai menu command disabled: \(path.joined(separator: " / "))")
-            try AX.perform(kAXPressAction, on: item)
+            // Use the normal menu-tracking path when the command has a visible row.
+            try Self.activate(frame: AX.frame(item), click: Input.click) {
+                log("Kawai command has no row frame, sending AXPress")
+                try AX.perform(kAXPressAction, on: item)
+            }
             pump(0.2)
         } catch {
             dismiss(menu)
             throw error
+        }
+    }
+
+    static func activate(frame: CGRect?, click: (CGPoint) throws -> Void, press: () throws -> Void) throws {
+        if let frame, !frame.isEmpty {
+            try click(CGPoint(x: frame.midX, y: frame.midY))
+        } else {
+            try press()
         }
     }
 
@@ -86,9 +98,7 @@ final class KawaiMenu {
             return (shown + AX.children(status)).first { AX.role($0) == kAXMenuRole
                 && AX.children($0).contains { AX.title($0) == "建立群組…" } }
         }
-        if let frame = AX.frame(status), !frame.isEmpty {
-            try Input.click(CGPoint(x: frame.midX, y: frame.midY))
-        } else {
+        try Self.activate(frame: AX.frame(status), click: Input.click) {
             try AX.perform(kAXPressAction, on: status)
         }
         return try wait.until("Kawai's open command menu", visibleMenu)
