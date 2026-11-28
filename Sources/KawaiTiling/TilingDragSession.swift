@@ -3,12 +3,26 @@ import CoreGraphics
 public enum TilingDragTarget: Equatable {
     case move(TilingWindow)
     case divider(TilingDivider)
+
+    func includes(windowID: AnyHashable) -> Bool {
+        switch self {
+        case .move(let window): window.id == windowID
+        case .divider(let divider): divider.leading.id == windowID || divider.trailing.id == windowID
+        }
+    }
 }
 
 struct TilingDragSession {
     enum Proposal: Equatable {
         case snap(TilingWindow, CGRect)
         case divider(TilingDivider, TilingDividerLayout)
+
+        var target: TilingDragTarget {
+            switch self {
+            case .snap(let window, _): .move(window)
+            case .divider(let divider, _): .divider(divider)
+            }
+        }
 
         var previewFrame: CGRect {
             switch self {
