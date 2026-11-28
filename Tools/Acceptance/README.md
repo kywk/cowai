@@ -1,0 +1,24 @@
+# Kawai GUI acceptance
+
+Build the integrated menu bar app with `scripts/build-app.sh`. From this checkout, pass the resulting bundle to the preparation command.
+
+```bash
+Tools/Acceptance/prepare.sh .build/Kawai.app
+```
+
+Preparation prints the paths to the signed `Kawai Acceptance.app` and `kawai-acceptance` executable. Use the printed command from a terminal on an unlocked macOS 13+ desktop. The terminal or driver needs Accessibility and event posting access, and the prepared Kawai copy needs its own Accessibility grant. Reuse the prepared path for retries.
+
+Open Safari on the current desktop. Quit any running Kawai instance and dismiss any existing dialogs before starting. Leave the mouse and keyboard idle during the run. The driver opens two new Safari windows in the same running Safari process and loads temporary `file:` documents with editable fields. A separate AppKit process supplies two ordinary companion windows. The fixtures need enough room on the primary display to expose part of each Safari editor.
+
+| Case | Checks |
+| --- | --- |
+| A1 | Create and name two groups from the status menu. Assign a Safari window and an AppKit companion to each. Remove Safari B, type into it while group A stays selected, then reassign B. |
+| A2 | Click Safari B and A, then switch back and forth with the registered group hotkeys. Check that the corresponding companion rises above the other one, that all four frames survive the switches, and that each typed marker appears only in the focused Safari editor. |
+| A3 | Activate Safari via the Dock and native Command-Tab. Compare the selected group against independently observed AX focus notifications. Exercise rapid A → B → A and complete a local Safari prompt while testing a group hotkey. The log records which activation routes produced an explicit window event. |
+| A5 sample | Apply left and right halves through the status menu, check the shared boundary and keyboard input to both AppKit windows, then restore both original frames. |
+
+The isolated Kawai copy uses `local.kawai.WindowManager.Acceptance`. The driver resets that preferences domain and enables Kawai’s experimental desktop identification for the focus-driven cases. If the current desktop cannot be identified, the driver records which cases were blocked. Full tiling coverage and the other native desktop cases follow the [macOS acceptance guide](../../docs/guides/acceptance.md).
+
+The run prints case results, fixture PIDs and window IDs, geometry and focus evidence, and a cleanup result. Exit status `0` means all targeted cases and cleanup passed, `1` means an assertion or cleanup failed, and `2` means setup blocked the run. Dependency failures mark downstream cases `NOT_RUN`. AX calls, UI waits, and permission blockers are bounded. The driver leaves any system permission prompt for the host operator to handle.
+
+Cleanup uses captured AX identities to close the run’s Safari windows and verifies the pre-existing Safari windows are present. It terminates the prepared Kawai process and companion and removes the isolated preferences, recovery file, and local documents. Ctrl-C runs cleanup. Keep the prepared binaries for a rerun, or remove the preparation directory after acceptance.
