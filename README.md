@@ -37,3 +37,5 @@ Tools/Acceptance/prepare.sh .build/Kawai.app
 ```
 
 工具以兩個同程序的 Safari 視窗與兩個 AppKit 測試視窗驗證 A1、A2、A3 及 A5 的半屏和還原。執行條件與結果說明見 [GUI 驗收工具](Tools/Acceptance/README.md)。
+
+選單列圖示無法顯示時，再次開啟 Kawai 可叫出浮動指令面板。重啟後，Kawai 會依文件識別重新綁定視窗；遇到多個可能的視窗，可在「重新綁定視窗」中手動指定。只有取得穩定桌面 UUID 的配置能跨程序復原。[整合驗收結果](docs/tracking/integration.md)

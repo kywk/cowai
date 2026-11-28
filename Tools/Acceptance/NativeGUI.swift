@@ -210,7 +210,28 @@ struct FixtureWindow {
 
 enum Input {
     static func key(_ key: Int, flags: CGEventFlags = [], to pid: pid_t? = nil) throws {
-        post(try keyPair(key, flags: flags), to: pid)
+        guard pid == nil && !flags.isEmpty else { post(try keyPair(key, flags: flags), to: pid); return }
+        let modifiers: [(CGEventFlags, Int)] = [(.maskControl, kVK_Control), (.maskAlternate, kVK_Option),
+                                                (.maskShift, kVK_Shift), (.maskCommand, kVK_Command)]
+        let used = modifiers.filter { flags.contains($0.0) }
+        var held: CGEventFlags = []
+        for (flag, code) in used {
+            held.insert(flag)
+            let event = try keyPair(code, flags: held)[0]
+            event.type = .flagsChanged
+            post([event], to: nil)
+        }
+        var actual = flags
+        if [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow].contains(key) {
+            actual.formUnion([.maskSecondaryFn, .maskNumericPad])
+        }
+        post(try keyPair(key, flags: actual), to: nil)
+        for (flag, code) in used.reversed() {
+            held.remove(flag)
+            let event = try keyPair(code, flags: held)[1]
+            event.type = .flagsChanged
+            post([event], to: nil)
+        }
     }
 
     static func text(_ text: String) throws {

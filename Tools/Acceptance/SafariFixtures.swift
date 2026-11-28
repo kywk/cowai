@@ -17,6 +17,8 @@ final class SafariFixtures {
     private let wait: Wait
     private let directory: URL
     private let token: String
+    private let server = Process()
+    private var baseURL: URL!
     private let originalWindows: [AXUIElement]
     private var created: [(window: AXUIElement, label: String)] = []
     private var unconfirmedWindow: String?
@@ -35,13 +37,33 @@ final class SafariFixtures {
         try require(originalWindows.isEmpty || QuartzWindow.onScreen().contains {
             $0.pid == running.processIdentifier && $0.layer == 0
         }, "Safari has windows but none are visible on this desktop")
+        let output = Pipe()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        server.arguments = ["-u", "-c", """
+        import functools, http.server, sys
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            print(server.server_port, flush=True)
+            server.serve_forever()
+        """, directory.path]
+        server.standardOutput = output
+        server.standardError = FileHandle.nullDevice
+        try server.run()
+        let portText = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+        guard let port = UInt16(portText.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let endpoint = URL(string: "http://127.0.0.1:\(port)/") else {
+            if server.isRunning { server.terminate() }
+            throw AcceptanceError("Could not start the local fixture server")
+        }
+        baseURL = endpoint
     }
 
     func open(_ side: String, frame: CGRect) throws -> SafariPage {
         let label = "Kawai Acceptance \(token) Safari \(side)"
-        let url = directory.appendingPathComponent("\(label).html")
+        let file = directory.appendingPathComponent("\(label).html")
+        let url = baseURL.appendingPathComponent(file.lastPathComponent)
         let dialogMessage = "\(label) dialog"
-        try Self.html(label: label, dialog: dialogMessage).write(to: url, atomically: true, encoding: .utf8)
+        try Self.html(label: label, dialog: dialogMessage).write(to: file, atomically: true, encoding: .utf8)
 
         let pid = running.processIdentifier
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
@@ -96,7 +118,7 @@ final class SafariFixtures {
             return AX.first(window) { node in
                 guard AX.role(node) == "AXWebArea" else { return false }
                 if let address: URL = AX.get(node, kAXURLAttribute) {
-                    return address.isFileURL && address.resolvingSymlinksInPath() == url.resolvingSymlinksInPath()
+                    return address == url
                 }
                 // Some Safari versions omit AXURL on the web area. The per-run page marker is still scoped to this window.
                 return AX.title(node) == label || AX.first(node) {
@@ -149,6 +171,7 @@ final class SafariFixtures {
     }
 
     func cleanup(dialogPage: SafariPage?) -> [String] {
+        defer { if server.isRunning { server.terminate() } }
         var errors: [String] = []
         if let unconfirmedWindow {
             errors.append("Could not confirm ownership after requesting New Window for \(unconfirmedWindow)")

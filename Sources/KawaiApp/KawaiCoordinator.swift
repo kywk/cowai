@@ -27,6 +27,7 @@ final class KawaiCoordinator {
     private var observedFocus: [FocusWindow: UInt64] = [:]
     private var unsettledFocus: FocusWindow?
     private var lastReplayedSpace: SpaceID?
+    private var clickMonitor: Any?
     private var terminationToken: NSObjectProtocol?
     private var executor: Task<Void, Never>?
     private var executingID: SwitchID?
@@ -73,10 +74,14 @@ final class KawaiCoordinator {
                 self.recovery.excludedAutomaticWindows.subtract(expired)
             }
         }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+            MainActor.assumeIsolated { self?.confirmClickedWindow(at: NSEvent.mouseLocation) }
+        }
         startRecovery()
     }
 
     func stop() {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor); self.clickMonitor = nil }
         stopRecovery()
         stopExecution()
         tiling.stop()
@@ -293,6 +298,23 @@ final class KawaiCoordinator {
         default:
             break
         }
+    }
+
+    /// Activating an app by clicking its already-focused window may emit only an app event.
+    /// A hit on that precise AX window distinguishes the click from a Dock or app-switcher activation.
+    private func confirmClickedWindow(at point: CGPoint) {
+        guard state.experimentalSpaces, let handle = focus.currentFocusedWindow(),
+              let scene = scene(), let window = windows.verify(handle, in: scene),
+              let group = model.group(containing: window.id), group != model.activeGroupID else { return }
+        let quartz = scene.flip(CGRect(origin: point, size: .zero)).origin
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(quartz.x), Float(quartz.y),
+                                               &element) == .success, let element else { return }
+        let top = WindowOperations.attribute(kAXWindowAttribute, of: element)
+        guard CFEqual(element, handle.element) || top.map({ CFEqual($0, handle.element) }) == true else { return }
+        lastUserWindow = handle
+        observedFocus[handle] = Self.now
+        userFocused(handle)
     }
 
     private func userFocused(_ handle: FocusWindow) {

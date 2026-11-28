@@ -21,13 +21,14 @@ final class KawaiMenu {
     }
 
     func perform(_ path: [String]) throws {
+        log("Kawai command " + path.joined(separator: " / "))
         let menu = try open()
         do {
             let item = try item(at: path, in: menu)
             try require(AX.get(item, kAXEnabledAttribute, as: Bool.self) == true,
                         "Kawai menu command disabled: \(path.joined(separator: " / "))")
             try AX.perform(kAXPressAction, on: item)
-            pump(0.08)
+            pump(0.2)
         } catch {
             dismiss(menu)
             throw error
@@ -68,7 +69,7 @@ final class KawaiMenu {
     }
 
     private func open() throws -> AXUIElement {
-        let status = try wait.until("Kawai's status item") {
+        let status = try wait.until("Kawai command entry (pid \(pid), windows \(AX.windows(app)?.map(AX.title) ?? []))") {
             if let bar = AX.element(app, kAXExtrasMenuBarAttribute) {
                 let items = AX.children(bar).filter { [kAXMenuBarItemRole, kAXButtonRole].contains(AX.role($0)) }
                 if let item = items.first(where: { AX.title($0).contains("Kawai")
@@ -80,12 +81,17 @@ final class KawaiMenu {
             }
             return nil as AXUIElement?
         }
-        try AX.perform(kAXPressAction, on: status)
-        return try wait.until("Kawai's open status menu") {
+        func visibleMenu() -> AXUIElement? {
             let shown = AX.element(status, kAXShownMenuUIElementAttribute).map { [$0] } ?? []
             return (shown + AX.children(status)).first { AX.role($0) == kAXMenuRole
                 && AX.children($0).contains { AX.title($0) == "建立群組…" } }
         }
+        if let frame = AX.frame(status), !frame.isEmpty {
+            try Input.click(CGPoint(x: frame.midX, y: frame.midY))
+        } else {
+            try AX.perform(kAXPressAction, on: status)
+        }
+        return try wait.until("Kawai's open command menu", visibleMenu)
     }
 
     private func item(at path: [String], in root: AXUIElement) throws -> AXUIElement {
@@ -95,7 +101,12 @@ final class KawaiMenu {
                 AX.children(menu).first { AX.title($0) == title }
             }
             if index == path.count - 1 { return item }
-            if !AX.children(item).contains(where: { AX.role($0) == kAXMenuRole }) {
+            if let frame = AX.frame(item), !frame.isEmpty,
+               let hover = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                   mouseCursorPosition: CGPoint(x: frame.midX, y: frame.midY), mouseButton: .left) {
+                hover.post(tap: .cghidEventTap)
+                pump(0.35)
+            } else {
                 try AX.perform(kAXPressAction, on: item)
             }
             menu = try wait.until("Kawai submenu \(title)", timeout: 2) {

@@ -13,8 +13,8 @@ struct Acceptance {
             log("Run kawai-acceptance from the directory produced by Tools/Acceptance/prepare.sh.")
             return
         }
-        guard args.isEmpty, let executable = Bundle.main.executableURL else {
-            log("Usage: kawai-acceptance [--help]")
+        guard Set(args).isSubset(of: ["--terminal-host", "--groups-only"]), let executable = Bundle.main.executableURL else {
+            log("Usage: kawai-acceptance [--terminal-host] [--groups-only]")
             exit(64)
         }
 
@@ -33,7 +33,7 @@ struct Acceptance {
             source.resume()
             return source
         }
-        let session = Session(build: executable.resolvingSymlinksInPath().deletingLastPathComponent(), wait: wait)
+        let session = Session(build: executable.resolvingSymlinksInPath().deletingLastPathComponent(), wait: wait, terminalHost: args.contains("--terminal-host"), groupsOnly: args.contains("--groups-only"))
         let status = withExtendedLifetime(signals) { session.run() }
         close(lock)
         exit(status)
@@ -75,7 +75,12 @@ private final class Session {
     private var workArea = CGRect.zero
     private let shortcuts: CGEventFlags = [.maskControl, .maskAlternate]
 
-    init(build: URL, wait: Wait) {
+    private let groupsOnly: Bool
+    private let terminalHost: Bool
+
+    init(build: URL, wait: Wait, terminalHost: Bool, groupsOnly: Bool) {
+        self.groupsOnly = groupsOnly
+        self.terminalHost = terminalHost
         self.build = build
         self.wait = wait
     }
@@ -92,7 +97,7 @@ private final class Session {
                 try require(!items.contains { AX.title($0) == Side.a.item(0) }, "The isolated Kawai state was not empty")
             }
             try openCompanions()
-            if !runCase("A5", { try tiling(menu) }) {
+            if !groupsOnly && !runCase("A5", { try tiling(menu) }) {
                 try require(!wait.interrupted, "Interrupted")
                 for side in Side.allCases { try AX.place(companion(side).window.element, companionFrame(side)) }
             }
@@ -103,23 +108,21 @@ private final class Session {
                 try require(items.contains { AX.title($0) == "依原生桌面儲存配置" },
                             "Kawai could not identify the current native desktop for focus-driven switching")
             }
-            if runCase("A1", { try membership(menu) }) {
-                _ = runCase("A2") { try switching(menu) }
-                _ = runCase("A3") { try activationAndDialog(menu) }
-            } else {
-                blocker = "A1 did not establish both groups"
-            }
+            try establishGroups(menu)
+            _ = runCase("A2") { try switching(menu) }
+            _ = runCase("A3") { try activationAndDialog(menu) }
+            _ = runCase("A1") { try membership(menu) }
         } catch {
             blocker = String(describing: error)
             log("Setup stopped: \(error)")
         }
 
-        for id in ["A1", "A2", "A3", "A5"] where outcomes[id] == nil {
+        for id in (groupsOnly ? ["A1", "A2", "A3"] : ["A1", "A2", "A3", "A5"]) where outcomes[id] == nil {
             log("NOT_RUN \(id) \(blocker ?? "setup incomplete")")
         }
         let clean = cleanup()
         if outcomes.values.contains(false) || !clean { return 1 }
-        return outcomes.count == 4 ? 0 : 2
+        return outcomes.count == (groupsOnly ? 3 : 4) ? 0 : 2
     }
 
     private func clearTestRecovery() throws {
@@ -181,6 +184,19 @@ private final class Session {
         configuration.addsToRecentItems = false
         configuration.arguments = arguments
         launchRequested[id] = url
+        if terminalHost && id == appID {
+            let child = Process()
+            child.executableURL = url.appendingPathComponent("Contents/MacOS/Kawai")
+            try child.run()
+            log("Kawai launched by the trusted terminal")
+            let app: NSRunningApplication = try wait.until("terminal-launched Kawai") {
+                guard let running = NSRunningApplication(processIdentifier: child.processIdentifier),
+                      self.owned(running, id: id, url: url) else { return nil as NSRunningApplication? }
+                return running
+            }
+            launches[id] = .success(app)
+            return app
+        }
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, error in
             DispatchQueue.main.async {
                 if let app { self?.launches[id] = .success(app) }
@@ -272,10 +288,10 @@ private final class Session {
         let left = CGRect(x: workArea.minX, y: workArea.minY, width: middle - workArea.minX, height: workArea.height)
         let right = CGRect(x: middle, y: workArea.minY, width: workArea.maxX - middle, height: workArea.height)
 
-        for (side, command, target) in [(Side.a, "左", left), (Side.b, "右", right)] {
+        for (side, key, target) in [(Side.a, kVK_LeftArrow, left), (Side.b, kVK_RightArrow, right)] {
             let fixture = companion(side)
             try select(fixture)
-            try focusedAction(menu, ["視窗排列", "半屏", command], on: fixture.window)
+            try Input.key(key, flags: [.maskControl, .maskAlternate])
             try wait.check("\(fixture.window.label) half-screen frame \(target)") { fixture.window.frame?.near(target) == true }
             log("\(fixture.window.label) half-screen frame \(String(describing: fixture.window.frame))")
         }
@@ -285,14 +301,14 @@ private final class Session {
             let fixture = companion(side)
             try select(fixture)
             try type("tile\(side.rawValue)", in: fixture.window, field: fixture.editor, other: companion(side.other).editor)
-            try focusedAction(menu, ["視窗排列", "還原"], on: fixture.window)
+            try Input.key(kVK_ANSI_R, flags: [.maskControl, .maskAlternate])
             try wait.check("\(fixture.window.label) restored frame \(original)") { fixture.window.frame?.near(original) == true }
         }
         try require(framesMatch(originals), "Both restored frames must match their original positions and sizes")
         log("Both halves accepted typing and returned to their original frames")
     }
 
-    private func membership(_ menu: KawaiMenu) throws {
+    private func establishGroups(_ menu: KawaiMenu) throws {
         for side in Side.allCases { try menu.create(side.name) }
         try groupState(menu, a: 0, b: 0)
         for side in Side.allCases {
@@ -302,7 +318,9 @@ private final class Session {
             try focusedAction(menu, [side.item(1), "將目前視窗加入此群組"], on: page(side).window)
         }
         try groupState(menu, a: 2, b: 2)
+    }
 
+    private func membership(_ menu: KawaiMenu) throws {
         try select(page(.b))
         try focusedAction(menu, ["將目前視窗移出群組"], on: page(.b).window)
         try groupState(menu, a: 2, b: 1)
@@ -324,6 +342,8 @@ private final class Session {
     }
 
     private func switching(_ menu: KawaiMenu) throws {
+        try select(page(.a))
+        try wait.check("initial A focus and order") { page(.a).window.isFocused && leads(.a) }
         let windows = Side.allCases.flatMap { [page($0).window, companion($0).window] }
         let origins = try readFrames(windows)
         for side in [Side.b, .a] {
