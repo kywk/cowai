@@ -125,7 +125,8 @@ enum AX {
     static var keyboardApplicationPID: pid_t? { element(system, kAXFocusedApplicationAttribute).flatMap(pid) }
 
     static func sheets(_ window: AXUIElement) -> [AXUIElement] {
-        get(window, "AXSheets") ?? children(window).filter { role($0) == kAXSheetRole }
+        if let sheets: [AXUIElement] = get(window, "AXSheets"), !sheets.isEmpty { return sheets }
+        return children(window).filter { role($0) == kAXSheetRole }
     }
 
     static func hasDialog(_ window: AXUIElement) -> Bool {

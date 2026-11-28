@@ -35,3 +35,7 @@ PM 可依[驗收工具說明](../../../Tools/Acceptance/README.md)重新準備 a
 - A3 的 Dock、⌘Tab 都觀察到只有 app 啟用，均維持 B 且文字抵達 Safari B。快速切換的 B、A 點選相隔 59 ms，最後停在 A 並可輸入。剩餘逾時發生在等待 Safari prompt。將選單讀取移到 prompt 流程之後，以已識別的 Safari A 測試按鈕送出 AXPress，並在候選視窗等待失敗時記錄 AX subrole 與 sheet 數量。快捷鍵與文字仍經由系統事件驗證。
 
 實機重跑由 t1f 持有桌面操作權。本次只需重新編譯驗收 driver 即可比較 A2 鍵盤焦點與 A3 prompt 結果。
+
+`/tmp/kawai-panel-wave1-tracking.log` 的 B6662855 run 使用上述 driver。A2 PASS，兩個快捷鍵的 marker 各自只抵達正確欄位，四窗位置維持。A3 再次通過 Dock、⌘Tab 及快速切換。送出 Safari A 的 AXPress 後，Safari 仍持有系統焦點，編輯焦點離開測試頁欄位，AX 仍回報 `AXStandardWindow` 和零個 sheet。
+
+driver 優先辨識原生 sheet 與獨立對話框，也可在已識別的 Safari A 視窗內，從具焦點的文字欄位向上尋找包含本輪 prompt 唯一文字的容器。清理時，只有在已識別的 prompt 欄位仍持有焦點才會以 Escape 代替 AXCancel。若等待仍逾時，driver 會記錄焦點元素的 AX role 路徑及是否仍停在測試按鈕。

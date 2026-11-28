@@ -511,7 +511,10 @@ private final class Session {
             logFocusState("A3 dialog wait failed")
             let focused = AX.focusedWindow(safari.app)
             let subrole = focused.flatMap { AX.get($0, kAXSubroleAttribute, as: String.self) }
-            focusLog("A3 dialog scan focused subrole=\(subrole ?? "unavailable"), Safari A sheets=\(AX.sheets(target.window.element).count)")
+            let field = AX.focusedElement(safari.app)
+            let path = safari.dialogFocusPath(from: field).map(AX.role)
+            focusLog("A3 dialog scan focused subrole=\(subrole ?? "unavailable"), Safari A sheets=\(AX.sheets(target.window.element).count), "
+                + "focusPath=\(path), triggerFocused=\(AX.equals(field, target.dialogButton))")
             throw error
         }
         let isDialogFocused = {
