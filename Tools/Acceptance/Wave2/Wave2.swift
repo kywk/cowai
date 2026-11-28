@@ -6,13 +6,15 @@ private let companionID = waveID + ".Companion"
 
 enum Wave2Case: String {
     case a4, a5
+    case a4Layouts = "a4-layouts"
+    case a5DragAway = "a5-drag-away"
     var label: String { rawValue.uppercased() }
 }
 
 @main
 struct Wave2 {
     @MainActor static func main() {
-        let usage = "Usage after the GUI lease: kawai-wave2 --gui-lease a4|a5"
+        let usage = "Usage after the GUI lease: kawai-wave2 --gui-lease a4|a4-layouts|a5|a5-drag-away"
         let args = CommandLine.arguments.dropFirst()
         if Array(args) == ["--help"] { log(usage); return }
         guard args.count == 2, args.first == "--gui-lease", let name = args.last,
@@ -75,16 +77,22 @@ final class Wave2Session {
         do {
             try preflight()
             switch test {
-            case .a4:
+            case .a4, .a4Layouts:
                 let desktops = try NativeDesktops(wait: wait)
                 let menu = try startKawai(needDrag: false)
-                status = exerciseDesktops(desktops, menu: menu) ? 0 : 1
+                status = exerciseDesktops(desktops, menu: menu, checkReorder: test == .a4) ? 0 : 1
             case .a5:
                 let menu = try startKawai(needDrag: true)
                 let browsers = try openSafari()
                 let companions = try openCompanions("drag", frames: [relative(0.68, 0.12, 0.28, 0.46),
                                                                        relative(0.70, 0.37, 0.28, 0.46)])
                 status = exerciseDrags(browsers, companions: companions, menu: menu) ? 0 : 1
+            case .a5DragAway:
+                try launchKawai()
+                let browsers = try openSafari()
+                let companions = try openCompanions("drag-away", frames: [relative(0.04, 0.12, 0.54, 0.60),
+                                                                            relative(0.70, 0.37, 0.28, 0.46)])
+                status = exerciseDragAway(browsers[0], control: companions[0]) ? 0 : 1
             }
         } catch {
             log("NOT_RUN \(test.label) \(error)")
@@ -103,7 +111,8 @@ final class Wave2Session {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         guard let primary = screens.first,
               let foreground = NSWorkspace.shared.frontmostApplication, foreground.bundleIdentifier != "com.apple.loginwindow",
-              session?[kCGSessionOnConsoleKey as String] as? Bool == true else {
+              session?[kCGSessionOnConsoleKey as String] as? Bool == true,
+              session?["CGSSessionScreenIsLocked"] as? Bool != true else {
             throw AcceptanceError("An unlocked graphical session is required")
         }
         _ = AXUIElementSetMessagingTimeout(AX.system, 0.25)
@@ -136,17 +145,25 @@ final class Wave2Session {
                     "Could not clear the Wave 2 preferences")
     }
 
-    private func startKawai(needDrag: Bool) throws -> KawaiMenu {
+    private func launchKawai() throws {
         try clearIsolation()
         resetIsolation = true
         kawaiPID = try launch("Kawai Wave 2.app", executable: "Kawai", id: waveID)
+    }
+
+    private func startKawai(needDrag: Bool) throws -> KawaiMenu {
+        try launchKawai()
         let menu = KawaiMenu(pid: kawaiPID, wait: wait)
-        try menu.inspect { items in
-            let titles = items.map(AX.title)
-            try require(!titles.contains("開啟輔助使用權限…"), "Grant the prepared Wave 2 Kawai copy Accessibility access")
-            if needDrag {
-                try require(!titles.contains("啟用拖曳監聽…"), "Enable Input Monitoring for the prepared Wave 2 Kawai copy")
-            }
+        let titles: [String]
+        do { titles = try menu.inspect { $0.map(AX.title) } }
+        catch {
+            log("Initial Kawai menu access: \(error)")
+            try exposeCommandEntry(force: true)
+            titles = try menu.inspect { $0.map(AX.title) }
+        }
+        try require(!titles.contains("開啟輔助使用權限…"), "Grant the prepared Wave 2 Kawai copy Accessibility access")
+        if needDrag {
+            try require(!titles.contains("啟用拖曳監聽…"), "Enable Input Monitoring for the prepared Wave 2 Kawai copy")
         }
         try menu.perform(["實驗性原生桌面識別"])
         pump(0.45)
@@ -155,6 +172,36 @@ final class Wave2Session {
                         "Kawai could not identify the current native desktop")
         }
         return menu
+    }
+
+    func exposeCommandEntry(force: Bool = false) throws {
+        let app = AX.app(kawaiPID)
+        func hasEntry() -> Bool {
+            if let bar = AX.element(app, kAXExtrasMenuBarAttribute),
+               AX.children(bar).contains(where: { AX.frame($0) != nil }) { return true }
+            return AX.windows(app)?.contains { AX.title($0) == "Kawai" && AX.frame($0) != nil } == true
+        }
+        guard force || !hasEntry() else { return }
+        log("Requesting normal reopen of staged Kawai pid=\(kawaiPID)")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        var reopened: Result<pid_t, Error>?
+        NSWorkspace.shared.openApplication(at: build.appendingPathComponent("Kawai Wave 2.app"),
+                                           configuration: configuration) { running, error in
+            DispatchQueue.main.async {
+                if let running { reopened = .success(running.processIdentifier) }
+                else { reopened = .failure(error ?? AcceptanceError("Launch Services did not return Kawai")) }
+            }
+        }
+        let result = try wait.until("Kawai reopen reply") { reopened }
+        let pid = try result.get()
+        try require(pid == kawaiPID, "Reopen returned a different Kawai process \(pid)")
+        defer {
+            let frames = QuartzWindow.onScreen().filter { $0.pid == kawaiPID }.map(\.frame)
+            log("Reopen pid=\(pid) AX windows=\(AX.windows(app)?.map(AX.title) ?? []) Quartz frames=\(frames)")
+        }
+        try wait.check("Kawai command entry after normal reopen", timeout: 3, hasEntry)
     }
 
     private func launch(_ name: String, executable: String, id: String, arguments: [String] = []) throws -> pid_t {

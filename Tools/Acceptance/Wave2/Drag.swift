@@ -45,6 +45,14 @@ private final class PointerDrag {
 }
 
 extension Wave2Session {
+    func exerciseDragAway(_ browser: Pane, control: Pane) -> Bool {
+        let edge = CGPoint(x: screen.minX + 6, y: screen.midY)
+        let preview = leftRight(0.5)[0]
+        let safari = runDragCase("drag-away Safari") { try dragAway(browser, edge: edge, preview: preview) }
+        let appKit = runDragCase("drag-away AppKit") { try dragAway(control, edge: edge, preview: preview) }
+        return safari && appKit
+    }
+
     func exerciseDrags(_ browsers: [Pane], companions: [Pane], menu: KawaiMenu) -> Bool {
         let half = leftRight(0.5)[0]
         let quarter = CGRect(x: half.minX, y: half.minY, width: half.width, height: (half.height / 2).rounded())
@@ -84,12 +92,18 @@ extension Wave2Session {
         let displacement = CGPoint(x: (workArea.width * 0.18).rounded(), y: (workArea.height * 0.10).rounded())
         let interior = CGPoint(x: start.x + displacement.x, y: start.y + displacement.y)
         log("A5 drag-away \(pane.window.label) original=\(original) release=\(interior)")
-        try drag(from: start, to: edge, preview: preview, away: interior)
-        let moved = try wait.until("native move with the original size after leaving the edge") {
-            pane.window.frame.flatMap { frame in
-                abs(frame.width - original.width) <= 2 && abs(frame.height - original.height) <= 2
-                    && hypot(frame.minX - original.minX, frame.minY - original.minY) > 20 ? frame : nil
+        try drag(from: start, to: edge, preview: preview, away: interior, track: pane.window)
+        let moved: CGRect
+        do {
+            moved = try wait.until("native move with the original size after leaving the edge") {
+                pane.window.frame.flatMap { frame in
+                    abs(frame.width - original.width) <= 2 && abs(frame.height - original.height) <= 2
+                        && hypot(frame.minX - original.minX, frame.minY - original.minY) > 20 ? frame : nil
+                }
             }
+        } catch {
+            log("A5 drag-away after release frame=\(String(describing: pane.window.frame))")
+            throw error
         }
         log("A5 drag-away actual=\(moved)")
         try verifyFocus([pane])
@@ -149,7 +163,8 @@ extension Wave2Session {
         throw AcceptanceError("No exposed draggable title bar in \(window.label)")
     }
 
-    private func drag(from start: CGPoint, to end: CGPoint, preview: CGRect, away: CGPoint? = nil) throws {
+    private func drag(from start: CGPoint, to end: CGPoint, preview: CGRect, away: CGPoint? = nil,
+                      track: FixtureWindow? = nil) throws {
         let baseline = Set(QuartzWindow.onScreen().map(\.id))
         let floating = Int(CGWindowLevelForKey(.floatingWindow))
         func previews() -> [QuartzWindow] {
@@ -165,9 +180,11 @@ extension Wave2Session {
             }
             log("A5 Kawai preview window=\(window.id) pid=\(window.pid) frame=\(window.frame)")
             if let away {
+                log("A5 drag-away at edge frame=\(String(describing: track?.frame))")
                 try pointer.move(to: away, wait: wait)
                 try wait.check("Kawai preview disappeared before mouse-up away from the edge", timeout: 2) { previews().isEmpty }
                 log("A5 preview cleared while pointer still held at \(away)")
+                log("A5 drag-away before release frame=\(String(describing: track?.frame))")
             }
         } catch {
             log("A5 observed preview frames=\(previews().map(\.frame))")

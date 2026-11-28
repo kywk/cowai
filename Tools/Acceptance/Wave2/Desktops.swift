@@ -139,7 +139,7 @@ final class NativeDesktops {
 }
 
 extension Wave2Session {
-    func exerciseDesktops(_ desktops: NativeDesktops, menu: KawaiMenu) -> Bool {
+    func exerciseDesktops(_ desktops: NativeDesktops, menu: KawaiMenu, checkReorder: Bool) -> Bool {
         let group = "Wave 2 Spaces"
         var success = true
         do {
@@ -149,6 +149,8 @@ extension Wave2Session {
             let first = try openCompanions("60-40", frames: [relative(0.10, 0.15, 0.38, 0.36), relative(0.53, 0.25, 0.38, 0.36)])
             try installLayout(first, group: group, startingCount: 0, command: "左右 60/40", frames: leftRight, menu: menu)
 
+            try desktops.visit(desktops.second)
+            try exposeCommandEntry()
             try desktops.visit(desktops.second)
             let height = (workArea.height / 2).rounded()
             let topBottom = [CGRect(x: workArea.minX, y: workArea.minY, width: workArea.width, height: height),
@@ -162,12 +164,17 @@ extension Wave2Session {
                 try desktops.visit(desktops.second)
                 try verifyDesktop(second, frames: topBottom, hidden: first, label: "A4 trip \(trip) top/bottom")
             }
-            try desktops.visit(desktops.first)
-            try desktops.reorder()
-            try replayLayout(second, frames: topBottom, hidden: first, group: group, menu: menu)
-            try desktops.visit(desktops.first, reordered: true)
-            try replayLayout(first, frames: leftRight, hidden: second, group: group, menu: menu)
-            try desktops.visit(desktops.second, reordered: true)
+            log("PASS A4 independent desktop layouts and three round trips")
+            if checkReorder {
+                try desktops.visit(desktops.first)
+                try desktops.reorder()
+                try replayLayout(second, frames: topBottom, hidden: first, group: group, menu: menu)
+                try desktops.visit(desktops.first, reordered: true)
+                try replayLayout(first, frames: leftRight, hidden: second, group: group, menu: menu)
+                try desktops.visit(desktops.second, reordered: true)
+            } else {
+                log("NOT_RUN A4 Mission Control reorder in a4-layouts mode")
+            }
         } catch {
             success = false
             log("FAIL A4 \(error)")
@@ -178,7 +185,7 @@ extension Wave2Session {
             success = false
             log("FAIL A4 desktop cleanup \(error)")
         }
-        if success { log("PASS A4 both layouts reapplied after reordering; original desktop order and selection restored") }
+        if success && checkReorder { log("PASS A4 both layouts reapplied after reordering; original desktop order and selection restored") }
         return success
     }
 
@@ -200,6 +207,7 @@ extension Wave2Session {
 
     private func replayLayout(_ panes: [Pane], frames: [CGRect], hidden: [Pane], group: String, menu: KawaiMenu) throws {
         let label = "A4 reordered \(panes[0].window.label)"
+        try exposeCommandEntry()
         try verifyDesktop(panes, frames: frames, hidden: hidden, label: label)
         try focus(panes[0])
         let displaced = frames[0].insetBy(dx: 30, dy: 0)
