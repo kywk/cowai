@@ -1,0 +1,259 @@
+import AppKit
+import KawaiCore
+import KawaiRecovery
+import KawaiSpaces
+
+/// A managed Space ID can address a layout only while this process owns the observer.
+enum RecoveryLocation: Hashable {
+    case desktop(space: UUID, display: UUID)
+    case session(LayoutLocation)
+
+    init?(saved: SavedLayoutLocation) {
+        guard let space = UUID(uuidString: saved.spaceID), let display = UUID(uuidString: saved.displayID),
+              space.uuidString != "00000000-0000-0000-0000-000000000000" else { return nil }
+        self = .desktop(space: space, display: display)
+    }
+
+    var displayID: String { placementLocation.displayID }
+
+    // The geometry engine also accepts transient input. Only `.desktop` enters the store.
+    var placementLocation: SavedLayoutLocation {
+        switch self {
+        case .desktop(let space, let display): return .init(spaceID: space.uuidString, displayID: display.uuidString)
+        case .session(let location):
+            return .init(spaceID: location.spaceID.rawValue, displayID: location.displayID.rawValue)
+        }
+    }
+
+    func sharesDesktop(with other: Self) -> Bool {
+        switch (self, other) {
+        case (.desktop(let lhs, _), .desktop(let rhs, _)): return lhs == rhs
+        case (.session(let lhs), .session(let rhs)): return lhs.spaceID == rhs.spaceID
+        default: return false
+        }
+    }
+}
+
+extension DesktopScene {
+    func recoveryLocation(on display: SpaceSnapshot.Display) -> RecoveryLocation? {
+        guard let live = location(on: display), let current = display.currentSpace else { return nil }
+        guard let uuid = current.id.reportedUUID, let displayID = display.uuid,
+              uuid.uuidString != "00000000-0000-0000-0000-000000000000",
+              !spaces.displays.flatMap(\.orderedSpaces).contains(where: {
+                  $0.id.reportedUUID == uuid && $0.id != current.id
+              }) else { return .session(live) }
+        return .desktop(space: uuid, display: displayID)
+    }
+}
+
+@MainActor
+final class CoordinatorRecovery {
+    struct LayoutKey: Hashable {
+        let group: GroupID
+        let location: RecoveryLocation
+    }
+
+    struct PlacementKey: Hashable {
+        let layout: LayoutKey
+        let memberID: UUID
+    }
+
+    struct Home {
+        let placement: PlacementKey
+        let windowID: WindowID
+    }
+
+    struct Displaced {
+        let home: Home
+        var fallback: RecoveryLocation?
+    }
+
+    private enum LoadError: Error { case invalidLocation }
+
+    let store: RecoveryStore
+    private(set) var saved: RecoveryState?
+    private(set) var status: String?
+    private var dirty = false
+    var rebinder = WindowRebinder<WindowID>()
+    var excludedAutomaticWindows: Set<WindowID> = []
+    var task: Task<Void, Never>?
+    var sessionLayouts: [LayoutKey: SavedLayout] = [:]
+    var observedHomes: [UUID: Home] = [:]
+    var displaced: [UUID: Displaced] = [:]
+    var restored: [PlacementKey: WindowID] = [:]
+    private var singletonWindows: [WindowID: TimeInterval] = [:]
+    private var ambiguousApps: Set<String> = []
+
+    static let defaultStore = RecoveryStore(fileURL: FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support", isDirectory: true)
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "local.kawai.WindowManager", isDirectory: true)
+        .appendingPathComponent("recovery.json"))
+
+    init(store: RecoveryStore) {
+        self.store = store
+        do {
+            let loaded = try store.load() ?? RecoveryState()
+            // Canonicalize UUID spelling, and leave an unreadable or unsupported file intact.
+            let groups = try loaded.groups.map { group in
+                let layouts = try group.layouts.map { layout in
+                    guard let location = RecoveryLocation(saved: layout.location) else { throw LoadError.invalidLocation }
+                    return SavedLayout(location: location.placementLocation,
+                                       visibleFrame: layout.visibleFrame, placements: layout.placements,
+                                       splitTree: layout.splitTree)
+                }
+                return group.updating(layouts: layouts)
+            }
+            saved = try RecoveryState(groups: groups)
+        } catch {
+            status = "無法讀取復原配置，已保留原始檔案"
+        }
+    }
+
+    func update(_ state: RecoveryState) {
+        guard let saved else { return }
+        dirty = dirty || saved != state
+        self.saved = state
+        flush()
+    }
+
+    func flush() {
+        guard dirty, let saved else { return }
+        do {
+            try store.save(saved)
+            dirty = false
+            status = nil
+        } catch {
+            status = "無法寫入復原配置"
+        }
+    }
+
+    func reconcile(_ census: RecoveryCensus, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let saved else { return }
+        let byApp = Dictionary(grouping: census.windows, by: { $0.value.identity.appID })
+        ambiguousApps.formIntersection(Set(byApp.keys).union(census.incompleteAppIDs))
+        var singletons: [WindowID: TimeInterval] = [:]
+        for (appID, matches) in byApp {
+            // Closing one of several candidates does not identify the remaining window.
+            if matches.count > 1 { ambiguousApps.insert(appID) }
+            guard matches.count == 1, !ambiguousApps.contains(appID), !census.incompleteAppIDs.contains(appID),
+                  let match = matches.first, match.value.identity.documentID == nil else { continue }
+            singletons[match.key] = singletonWindows[match.key] ?? now
+        }
+        singletonWindows = singletons
+        // Apps can publish their first window before completing restoration of its siblings.
+        let settled = Set(singletons.compactMap { now - $0.value >= 1.5 ? $0.key : nil })
+        rebinder.reconcile(saved, windows: census.windows, incompleteAppIDs: census.incompleteAppIDs,
+                           settledAppOnly: settled, excludedAutomaticWindows: excludedAutomaticWindows)
+    }
+
+    func invalidateCensus() { singletonWindows.removeAll() }
+
+    func layout(_ key: LayoutKey) -> SavedLayout? {
+        switch key.location {
+        case .desktop:
+            return saved?.groups.first { $0.id == key.group.rawValue }?.layouts.first { $0.location == key.location.placementLocation }
+        case .session:
+            return sessionLayouts[key]
+        }
+    }
+
+    func layouts(for groupID: GroupID) -> [(RecoveryLocation, SavedLayout)] {
+        let durable = saved?.groups.first { $0.id == groupID.rawValue }?.layouts ?? []
+        let desktopLayouts = durable.compactMap { layout in
+            RecoveryLocation(saved: layout.location).map { ($0, layout) }
+        }
+        return desktopLayouts + sessionLayouts.compactMap { key, layout in
+            key.group == groupID ? (key.location, layout) : nil
+        }
+    }
+
+    @discardableResult
+    func capture(_ layout: SavedLayout, at key: LayoutKey, members: Set<UUID>) -> Bool {
+        let location = key.location.placementLocation
+        guard layout.location == location else { return false }
+        switch key.location {
+        case .desktop:
+            guard var groups = saved?.groups, let index = groups.firstIndex(where: { $0.id == key.group.rawValue })
+            else { return false }
+            let layouts = groups[index].layouts.compactMap { existing -> SavedLayout? in
+                guard existing.location != location else { return nil }
+                // Moving a member to another display on this desktop clears its old pane.
+                return existing.location.spaceID == location.spaceID ? existing.removing(members) : existing
+            }
+            groups[index] = groups[index].updating(layouts: layouts + [layout])
+            guard let next = try? RecoveryState(groups: groups) else { return false }
+            update(next)
+        case .session:
+            for (other, existing) in sessionLayouts where other.group == key.group && other != key &&
+                other.location.sharesDesktop(with: key.location) {
+                sessionLayouts[other] = existing.removing(members)
+            }
+            sessionLayouts[key] = layout
+        }
+        return true
+    }
+
+    func forgetPlacement(of memberID: UUID) {
+        observedHomes.removeValue(forKey: memberID)
+        displaced.removeValue(forKey: memberID)
+        restored = restored.filter { $0.key.memberID != memberID }
+    }
+}
+
+extension SavedGroup {
+    func updating(name: String? = nil, members: [SavedMember]? = nil,
+                  layouts: [SavedLayout]? = nil, recent: [UUID]? = nil) -> Self {
+        Self(id: id, name: name ?? self.name, members: members ?? self.members,
+             layouts: layouts ?? self.layouts, recentMemberIDs: recent ?? recentMemberIDs)
+    }
+
+    func removing(_ memberID: UUID) -> Self {
+        updating(members: members.filter { $0.id != memberID }, layouts: layouts.map { $0.removing([memberID]) },
+                 recent: recentMemberIDs.filter { $0 != memberID })
+    }
+}
+
+extension SavedLayout {
+    func removing(_ memberIDs: Set<UUID>) -> Self {
+        Self(location: location, visibleFrame: visibleFrame,
+             placements: placements.filter { !memberIDs.contains($0.memberID) },
+             splitTree: splitTree?.replacingMembers { memberIDs.contains($0) ? nil : $0 })
+    }
+}
+
+extension SavedSplitTree {
+    init(_ tree: SplitTree, members: [WindowID: UUID]) {
+        switch tree {
+        case .pane(let window):
+            self = .pane(window.flatMap { members[$0] })
+        case .split(let direction, let ratio, let first, let second):
+            self = .split(direction: direction == .leftRight ? .leftRight : .topBottom, ratio: ratio,
+                          first: Self(first, members: members), second: Self(second, members: members))
+        }
+    }
+
+    var memberIDs: Set<UUID> {
+        switch self {
+        case .pane(let member): return Set([member].compactMap { $0 })
+        case .split(_, _, let first, let second): return first.memberIDs.union(second.memberIDs)
+        }
+    }
+
+    func replacingMembers(_ transform: (UUID) -> UUID?) -> Self {
+        switch self {
+        case .pane(let member): return .pane(member.flatMap(transform))
+        case .split(let direction, let ratio, let first, let second):
+            return .split(direction: direction, ratio: ratio,
+                          first: first.replacingMembers(transform), second: second.replacingMembers(transform))
+        }
+    }
+
+    func liveTree(bindings: [UUID: WindowID]) -> SplitTree {
+        switch self {
+        case .pane(let member): return .pane(member.flatMap { bindings[$0] })
+        case .split(let direction, let ratio, let first, let second):
+            return .split(direction: direction == .leftRight ? .leftRight : .topBottom, ratio: ratio,
+                          first: first.liveTree(bindings: bindings), second: second.liveTree(bindings: bindings))
+        }
+    }
+}

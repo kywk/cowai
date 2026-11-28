@@ -45,6 +45,14 @@ public struct GroupSwitchModel {
         groups[id]?.name = name
     }
 
+    /// Restore shortcut preference without treating a recovered window as a user focus event.
+    public mutating func restoreRecentMembers(_ windows: [WindowID], for groupID: GroupID) {
+        guard let group = groups[groupID] else { return }
+        let members = Set(group.members)
+        var seen: Set<WindowID> = []
+        groups[groupID]?.recentMembers = windows.filter { members.contains($0) && seen.insert($0).inserted }
+    }
+
     /// Adds a window or moves it from its previous group, clearing the old panes.
     public mutating func assign(_ window: WindowID, to groupID: GroupID) throws {
         guard let group = groups[groupID] else { throw GroupModelError.unknownGroup(groupID) }

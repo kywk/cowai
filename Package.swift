@@ -15,6 +15,6 @@ let package = Package(
         .testTarget(name: "KawaiRecoveryTests", dependencies: ["KawaiRecovery"]),
         .testTarget(name: "KawaiTilingTests", dependencies: ["KawaiTiling"]),
         .testTarget(name: "KawaiCoreTests", dependencies: ["KawaiCore"]),
-        .testTarget(name: "KawaiAppTests", dependencies: ["KawaiApp", "KawaiCore"])
+        .testTarget(name: "KawaiAppTests", dependencies: ["KawaiApp", "KawaiCore", "KawaiRecovery"])
     ]
 )

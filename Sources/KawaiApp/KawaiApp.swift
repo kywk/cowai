@@ -75,6 +75,7 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
     func menuNeedsUpdate(_ menu: NSMenu) {
         let app = coordinator
         app.refreshAccess()
+        app.refreshRecovery(applyFrames: false)
         let focused = app.currentWindow()
         let handle = focused?.handle ?? app.focusedHandle()
         let group = focused.flatMap { app.model.group(containing: $0.id) }
@@ -98,12 +99,13 @@ private final class KawaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
                            select: { app.select($0, from: handle) }) { group, actions in
             self.addGroupOptions(group, in: actions, focused: focused)
         }
+        app.addRecoveryMenu(to: menu, focused: handle)
 
         menu.addItem(.separator())
         addTilingCommands(to: GroupMenu.subMenu("視窗排列", in: menu), focused: focused)
         let toggle = GroupMenu.add("實驗性原生桌面識別", to: menu) { app.toggleExperimentalSpaces() }
         toggle.state = app.state.experimentalSpaces ? .on : .off
-        toggle.toolTip = "使用 macOS 私有 API 辨識桌面，啟用自動切組與本次執行期間的配置。"
+        toggle.toolTip = "使用 macOS 私有 API 辨識桌面，啟用自動切組與配置復原。"
         switch app.spaceStatus {
         case .identified: label("依原生桌面儲存配置", in: menu)
         case .settling: label("正在確認目前桌面…", in: menu)
