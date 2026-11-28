@@ -1,0 +1,491 @@
+import AppKit
+import ApplicationServices
+import KawaiCore
+import KawaiFocus
+import KawaiRecovery
+import KawaiSpaces
+import KawaiTiling
+
+@MainActor
+final class KawaiCoordinator {
+    private let store: AppStateStore
+    let recovery: CoordinatorRecovery
+    private(set) var state: AppState
+    var model = GroupSwitchModel()
+    let windows = VisibleWindows()
+    var feedback: String?
+    private(set) var spaceStatus: SpaceSnapshot.Status = .publicOnly
+    private(set) var dragMonitoring = false
+    private(set) var registeredTilingKeys: [TilingHotKey: TilingAction] = [:]
+
+    private let publicSpaces = SpaceObserver()
+    private lazy var experimentalSpaces = SpaceObserver(mode: .experimentalSkyLight)
+    private var spaceObserver: SpaceObserver { state.experimentalSpaces ? experimentalSpaces : publicSpaces }
+    private lazy var focus = FocusObserver(onEvent: { [weak self] in self?.receive($0) },
+                                           onDiagnostic: { [weak self] in self?.receive($0) })
+    private var lastUserWindow: FocusWindow?
+    private var observedFocus: [FocusWindow: UInt64] = [:]
+    private var unsettledFocus: FocusWindow?
+    private var lastReplayedSpace: SpaceID?
+    private var clickMonitor: Any?
+    private var terminationToken: NSObjectProtocol?
+    private var executor: Task<Void, Never>?
+    private var executingID: SwitchID?
+    private var initiatingFocus: FocusWindow?
+    private var expectedActivation: (pid: pid_t, expires: UInt64)?
+
+    private(set) lazy var groupKeys = GroupHotKeys { [weak self] slot in
+        guard let self, let group = self.state.groups.first(where: { $0.shortcut == slot }) else { return }
+        self.select(GroupID(group.id), from: self.focusedHandle())
+    }
+
+    lazy var tiling = TilingController(
+        focusedWindow: { [weak self] in self?.currentWindow()?.tiling },
+        dragTarget: { [weak self] in self?.dragTarget(at: $0) },
+        setFrame: { [weak self] in self?.place(id: $0, frame: $1) },
+        didApply: { [weak self] in self?.tilingDidApply($0) }
+    )
+
+    init(store: AppStateStore, recoveryStore: RecoveryStore? = nil) {
+        self.store = store
+        recovery = CoordinatorRecovery(store: recoveryStore ?? CoordinatorRecovery.defaultStore)
+        state = store.load()
+        for group in recovery.saved?.groups ?? [] where !state.groups.contains(where: { $0.id == group.id }) {
+            state.groups.append(AppState.Group(id: group.id, name: group.name, shortcut: nil))
+        }
+        for group in state.groups { try? model.createGroup(GroupID(group.id), name: group.name) }
+    }
+
+    func start() {
+        observeSpaces()
+        refreshAccess()
+        refreshGroupKeys()
+        registerTilingKeys()
+        let workspace = NSWorkspace.shared
+        terminationToken = workspace.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification,
+                                                                      object: workspace, queue: .main) { [weak self] note in
+            guard let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.observedFocus = self.observedFocus.filter { $0.key.processIdentifier != pid }
+                let expired = self.windows.forget(processID: pid)
+                for id in expired { self.tiling.forgetWindow(id) }
+                self.recovery.excludedAutomaticWindows.subtract(expired)
+            }
+        }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+            MainActor.assumeIsolated { self?.confirmClickedWindow(at: NSEvent.mouseLocation) }
+        }
+        startRecovery()
+    }
+
+    func stop() {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor); self.clickMonitor = nil }
+        stopRecovery()
+        stopExecution()
+        tiling.stop()
+        groupKeys.stop()
+        focus.stop()
+        spaceObserver.stop()
+        if let terminationToken { NSWorkspace.shared.notificationCenter.removeObserver(terminationToken) }
+        terminationToken = nil
+    }
+
+    var isTrusted: Bool { FocusObserver.isAccessibilityTrusted() }
+
+    var canApplyRecoveryFrames: Bool {
+        executingID == nil && NSApp.modalWindow == nil && NSEvent.pressedMouseButtons == 0
+    }
+
+    func requestAccess() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        refreshAccess()
+    }
+
+    func refreshAccess() {
+        guard isTrusted else {
+            focus.stop()
+            if dragMonitoring { tiling.stopDragMonitoring() }
+            dragMonitoring = false
+            return
+        }
+        if !focus.isRunning {
+            try? focus.start()
+            lastUserWindow = focus.currentFocusedWindow() ?? lastUserWindow
+        }
+        retryDragMonitoring()
+    }
+
+    func retryDragMonitoring() {
+        do {
+            try tiling.startDragMonitoring()
+            dragMonitoring = true
+        } catch {
+            dragMonitoring = false
+        }
+    }
+
+    func requestDragAccess() {
+        if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
+        retryDragMonitoring()
+    }
+
+    func toggleExperimentalSpaces() {
+        spaceObserver.stop()
+        state.experimentalSpaces.toggle()
+        store.save(state)
+        lastReplayedSpace = nil
+        unsettledFocus = nil
+        invalidateWorkspace()
+        observeSpaces()
+    }
+
+    func scene() -> DesktopScene? {
+        guard isTrusted else { return nil }
+        return DesktopScene(spaceObserver.snapshot())
+    }
+
+    func focusedHandle() -> FocusWindow? {
+        if let current = focus.currentFocusedWindow() {
+            lastUserWindow = current
+            return current
+        }
+        // The naming dialog can leave Kawai frontmost until the next app selection.
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() ? lastUserWindow : nil
+    }
+
+    func currentWindow() -> LiveWindow? {
+        guard NSApp.modalWindow == nil, let handle = focusedHandle(), let scene = scene() else { return nil }
+        return windows.verify(handle, in: scene)
+    }
+
+    func create(_ name: String) {
+        let groupID = GroupID(UUID().uuidString)
+        guard (try? model.createGroup(groupID, name: name)) != nil else { return }
+        let used = Set(state.groups.compactMap(\.shortcut))
+        let shortcut = GroupHotKeys.slots.first { !used.contains($0) }
+        state.groups.append(AppState.Group(id: groupID.rawValue, name: name, shortcut: shortcut))
+        store.save(state)
+        recordRecoveryGroups()
+        refreshGroupKeys()
+    }
+
+    func rename(_ id: GroupID, to name: String) {
+        guard let index = state.groups.firstIndex(where: { $0.id == id.rawValue }),
+              (try? model.renameGroup(id, to: name)) != nil else { return }
+        state.groups[index].name = name
+        store.save(state)
+        recordRecoveryGroups()
+    }
+
+    func setShortcut(_ slot: Int?, for id: GroupID) {
+        guard let index = state.groups.firstIndex(where: { $0.id == id.rawValue }) else { return }
+        if let slot, !GroupHotKeys.slots.contains(slot) || state.groups.contains(where: {
+            $0.id != id.rawValue && $0.shortcut == slot
+        }) { return }
+        state.groups[index].shortcut = slot
+        store.save(state)
+        refreshGroupKeys()
+    }
+
+    func assign(_ id: WindowID, to group: GroupID) {
+        guard let scene = scene(), let window = windows.resolve(id, in: scene),
+              (try? model.assign(id, to: group)) != nil else { feedback = "目前視窗無法確認"; return }
+        feedback = nil
+        recordRecoveryAssignment(window, to: group)
+        _ = capture(group, near: window, in: scene)
+    }
+
+    func remove(_ id: WindowID) {
+        guard let scene = scene(), windows.resolve(id, in: scene) != nil else { feedback = "目前視窗無法確認"; return }
+        model.remove(id)
+        feedback = nil
+        recordRecoveryRemoval(id)
+    }
+
+    func select(_ groupID: GroupID, from handle: FocusWindow?) {
+        cancelSwitch(as: .unresolved)
+        guard NSApp.modalWindow == nil, let group = model.groups[groupID], let scene = scene(),
+              !WindowOperations.frontmostHasDialog() else { return }
+        let context = handle.flatMap { windows.verify($0, in: scene) }
+        // Separate Spaces use the desktop on the initiating window's screen. With shared
+        // Spaces, the same native ID admits eligible companions on every matching screen.
+        let scope: SwitchScope
+        if scene.spaces.status == .identified {
+            let pointer = NSEvent.mouseLocation
+            let display = context?.display ?? scene.spaces.displays.first { $0.frame.contains(pointer) }
+            guard let display, let location = scene.location(on: display) else {
+                feedback = "目前顯示器的桌面無法排列"
+                return
+            }
+            scope = .native(location.spaceID)
+        } else {
+            scope = .visibleOperation(SpaceID("visible:\(UUID().uuidString)"))
+        }
+        let recent = updateWorkspace(in: scope, for: group, scene: scene)
+        let preferred: SwitchPlan?
+        if case .visibleOperation = scope, let recent {
+            preferred = model.handle(.focus(.window(recent), origin: .user), at: Self.now)
+        } else {
+            preferred = nil
+        }
+        guard let plan = preferred ?? model.handle(.shortcut(groupID), at: Self.now) else {
+            feedback = "此群組沒有可驗證的可見視窗"
+            clearWorkspace()
+            return
+        }
+        execute(plan, in: scope, scene: scene, initialFocus: handle)
+    }
+
+    private func observeSpaces() {
+        spaceObserver.start { [weak self] event, snapshot in
+            guard let self else { return }
+            self.spaceStatus = snapshot.status
+            switch event {
+            case .initial: break
+            case .activeSpaceChanged, .displayConfigurationChanged:
+                self.invalidateWorkspace()
+            case .settled:
+                self.refreshRecovery()
+                let pending = self.unsettledFocus
+                self.unsettledFocus = nil
+                if let pending { self.userFocused(pending) }
+            }
+        }
+    }
+
+    private func refreshGroupKeys() { groupKeys.update(Set(state.groups.compactMap(\.shortcut))) }
+
+    private func registerTilingKeys() {
+        for command in TilingCommand.sections.flatMap(\.1) {
+            var next = registeredTilingKeys
+            next[command.hotKey] = command.action
+            if (try? tiling.setHotKeys(next)) != nil { registeredTilingKeys = next }
+        }
+    }
+
+    private func receive(_ event: FocusEvent) {
+        switch event {
+        case .applicationActivated(let app):
+            guard app.activationPolicy == .regular, app.processIdentifier != getpid() else { return }
+            if let expectedActivation, app.processIdentifier == expectedActivation.pid,
+               Self.now < expectedActivation.expires { return }
+            if let initiatingFocus, app.processIdentifier == initiatingFocus.processIdentifier,
+               focus.currentFocusedWindow() == initiatingFocus { return }
+            unsettledFocus = nil
+            cancelSwitch(as: .applicationActivated)
+        case .windowFocused(let window):
+            lastUserWindow = window
+            observedFocus[window] = Self.now
+            userFocused(window)
+        case .expectedWindowFocused:
+            break
+        }
+    }
+
+    private func receive(_ diagnostic: FocusDiagnostic) {
+        switch diagnostic {
+        case .ignoredWindowChange(_, let reason)
+            where reason == .nonStandardWindow || reason == .modalWindow || reason == .differentTopLevelElement:
+            unsettledFocus = nil
+            cancelSwitch(as: .dialog)
+        case .accessibilityTrustLost:
+            invalidateWorkspace()
+            tiling.stopDragMonitoring()
+            dragMonitoring = false
+        default:
+            break
+        }
+    }
+
+    /// Activating an app by clicking its already-focused window may emit only an app event.
+    /// A hit on that precise AX window distinguishes the click from a Dock or app-switcher activation.
+    private func confirmClickedWindow(at point: CGPoint) {
+        guard state.experimentalSpaces, let handle = focus.currentFocusedWindow(),
+              let scene = scene(), let window = windows.verify(handle, in: scene),
+              let group = model.group(containing: window.id), group != model.activeGroupID else { return }
+        let quartz = scene.flip(CGRect(origin: point, size: .zero)).origin
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(quartz.x), Float(quartz.y),
+                                               &element) == .success, let element else { return }
+        let top = WindowOperations.attribute(kAXWindowAttribute, of: element)
+        guard CFEqual(element, handle.element) || top.map({ CFEqual($0, handle.element) }) == true else { return }
+        lastUserWindow = handle
+        observedFocus[handle] = Self.now
+        userFocused(handle)
+    }
+
+    private func userFocused(_ handle: FocusWindow) {
+        guard state.experimentalSpaces else { cancelSwitch(as: .unresolved); return }
+        let snapshot = spaceObserver.snapshot()
+        if snapshot.status == .settling { unsettledFocus = handle; return }
+        guard snapshot.status == .identified, let scene = DesktopScene(snapshot),
+              let window = windows.verify(handle, in: scene), let location = window.location,
+              let groupID = model.group(containing: window.id), let group = model.groups[groupID] else {
+            cancelSwitch(as: .unresolved)
+            return
+        }
+        guard focus.currentFocusedWindow() == handle else { return }
+
+        let scope = SwitchScope.native(location.spaceID)
+        let shouldReplay = lastReplayedSpace != location.spaceID || executingID != nil
+        updateWorkspace(in: scope, for: group, scene: scene, including: window)
+        let plan = model.handle(.focus(.window(window.id), origin: .user), at: Self.now)
+            ?? (shouldReplay ? model.handle(.shortcut(groupID), at: Self.now) : nil)
+        recordRecoveryFocus(window.id, in: groupID)
+        if let plan { execute(plan, in: scope, scene: scene, initialFocus: handle) } else { stopExecution() }
+    }
+
+    private enum SwitchScope {
+        case native(SpaceID)
+        case visibleOperation(SpaceID)
+
+        // This key is only used for a single explicit command. No desktop is identified
+        // and no configuration is stored under it.
+        var id: SpaceID {
+            switch self {
+            case .native(let id), .visibleOperation(let id): return id
+            }
+        }
+
+        func includes(_ window: LiveWindow) -> Bool {
+            switch self {
+            case .native(let id): return window.location?.spaceID == id
+            case .visibleOperation: return window.location == nil
+            }
+        }
+    }
+
+    @discardableResult
+    private func updateWorkspace(in scope: SwitchScope, for group: WindowGroup, scene: DesktopScene,
+                                 including target: LiveWindow? = nil) -> WindowID? {
+        var observations: [WindowID: WindowObservation] = [:]
+        var recent: (id: WindowID, time: UInt64)?
+        for id in group.members {
+            let window = id == target?.id ? target : windows.resolve(id, in: scene)
+            guard let window, scope.includes(window) else { continue }
+            observations[id] = WindowObservation(spaceID: scope.id, displayID: window.location?.displayID)
+            if let time = observedFocus[window.handle], recent.map({ time > $0.time }) ?? true {
+                recent = (id, time)
+            }
+        }
+        model.handle(.workspaceChanged(WorkspaceSnapshot(activeSpaceID: scope.id, windows: observations)), at: Self.now)
+        return recent?.id
+    }
+
+    private func execute(_ plan: SwitchPlan, in scope: SwitchScope, scene: DesktopScene, initialFocus: FocusWindow?) {
+        stopExecution()
+        feedback = nil
+        executingID = plan.id
+        initiatingFocus = initialFocus
+        let placements = scene.spaces.displays.flatMap { display -> [(WindowID, DisplayID, CGRect)] in
+            guard let location = scene.location(on: display), location.spaceID == plan.spaceID,
+                  let tree = plan.layouts[location.displayID] else { return [] }
+            return GroupLayoutGeometry.placements(tree, in: display.visibleFrame).map { ($0, location.displayID, $1) }
+        }
+        executor = Task { [weak self] in
+            await self?.perform(plan, in: scope, placements: placements, initialFocus: initialFocus)
+        }
+    }
+
+    private func perform(_ plan: SwitchPlan, in scope: SwitchScope, placements: [(WindowID, DisplayID, CGRect)],
+                         initialFocus: FocusWindow?) async {
+        var allowedFocus: Set<FocusWindow> = Set([initialFocus].compactMap { $0 })
+        var partial = false
+        defer {
+            if executingID == plan.id {
+                model.handle(.completed(plan.id, focusedWindow: nil), at: Self.now)
+                executingID = nil
+                executor = nil
+                initiatingFocus = nil
+                if case .visibleOperation = scope { clearWorkspace() }
+            }
+        }
+
+        func current() -> Bool {
+            guard !Task.isCancelled, model.isCurrent(plan.id, at: Self.now),
+                  !WindowOperations.frontmostHasDialog() else { return false }
+            return focus.currentFocusedWindow().map { allowedFocus.contains($0) } ?? true
+        }
+
+        for (id, display, frame) in placements {
+            guard await Self.nextEvent(), current() else { return }
+            let op = SwitchOperation.arrange(id, on: display)
+            guard model.canPerform(op, for: plan.id, at: Self.now), let scene = scene(),
+                  let window = windows.resolve(id, in: scene), scope.includes(window),
+                  window.location?.displayID == display else { partial = true; continue }
+            if !window.frame.matches(frame, tolerance: 1) {
+                let actual = place(window, in: frame, scene: scene)
+                if actual?.matches(frame, tolerance: 1) != true { partial = true }
+            }
+        }
+
+        for id in plan.windowsToRaise where id != plan.focusTarget {
+            guard await Self.nextEvent(), current() else { return }
+            guard model.canPerform(.raise(id), for: plan.id, at: Self.now), let scene = scene(),
+                  let window = windows.resolve(id, in: scene), scope.includes(window) else { partial = true; continue }
+            if allowedFocus.insert(window.handle).inserted { focus.expectFocus(on: window.handle, operationID: plan.id.sequence) }
+            if !WindowOperations.raise(window.handle.element) { partial = true }
+        }
+
+        guard await Self.nextEvent(), current(), let scene = scene(),
+              model.canPerform(.focus(plan.focusTarget), for: plan.id, at: Self.now),
+              let target = windows.resolve(plan.focusTarget, in: scene), scope.includes(target) else { return }
+        if focus.currentFocusedWindow() != target.handle {
+            allowedFocus.insert(target.handle)
+            focus.expectFocus(on: target.handle, operationID: plan.id.sequence)
+            expectedActivation = (target.id.processID, Self.now + 300)
+            _ = WindowOperations.focus(target.handle.element)
+        }
+
+        // Activation is asynchronous. Read back the real focused window without guessing
+        // from the application event or attempting to steal focus again.
+        for _ in 0..<12 {
+            guard await Self.nextEvent(milliseconds: 25), current() else { return }
+            if focus.currentFocusedWindow() == target.handle {
+                model.handle(.completed(plan.id, focusedWindow: target.id), at: Self.now)
+                recordRecoveryFocus(target.id, in: plan.groupID)
+                observedFocus[target.handle] = Self.now
+                lastReplayedSpace = target.location?.spaceID
+                feedback = partial ? "部分視窗無法完全套用配置" : nil
+                return
+            }
+        }
+        feedback = "無法確認輸入焦點已回到目標視窗"
+    }
+
+    private static var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }
+
+    private static func nextEvent(milliseconds: UInt64 = 12) async -> Bool {
+        do {
+            try await Task.sleep(nanoseconds: milliseconds * 1_000_000)
+            return true
+        } catch { return false }
+    }
+
+    func cancelSwitch(as observation: FocusObservation) {
+        model.handle(.focus(observation, origin: .user), at: Self.now)
+        stopExecution()
+        clearWorkspace()
+    }
+
+    private func invalidateWorkspace() {
+        cancelSwitch(as: .unresolved)
+        tiling.cancelDrag()
+    }
+
+    private func clearWorkspace() {
+        model.handle(.workspaceChanged(WorkspaceSnapshot(activeSpaceID: nil, windows: [:])), at: Self.now)
+    }
+
+    private func stopExecution() {
+        executor?.cancel()
+        if let executingID { focus.cancelExpectedFocus(operationID: executingID.sequence) }
+        executor = nil
+        executingID = nil
+        initiatingFocus = nil
+        expectedActivation = nil
+    }
+}

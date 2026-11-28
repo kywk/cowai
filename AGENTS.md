@@ -6,5 +6,5 @@
 | --- | --- |
 | [tech-stack.md](.agent-rules/tech-stack.md) | 技術堆疊與開發環境規範 |
 | [project-structure.md](.agent-rules/project-structure.md) | 專案目錄結構與文件歸屬 |
-| [tracking.md](.agent-rules/tracking.md) | 專案追蹤規則的待填範本 |
-| [verification.md](.agent-rules/verification.md) | 驗證與完成條件的待填範本 |
+| [tracking.md](.agent-rules/tracking.md) | 工作認領、實驗紀錄與交接 |
+| [verification.md](.agent-rules/verification.md) | 回播測試、實機驗收與完成條件 |
