@@ -115,7 +115,7 @@ private final class Session {
     private var safari: SafariFixtures?
     private var pages: [Side: SafariPage] = [:]
     private var companions: [Side: CompanionWindow] = [:]
-    private var outcomes: [String: Bool] = [:]
+    private var outcomes: [String: AcceptanceResult] = [:]
     private var workArea = CGRect.zero
     private let shortcuts: CGEventFlags = [.maskControl, .maskAlternate]
 
@@ -141,6 +141,7 @@ private final class Session {
                             "The prepared Kawai app needs Accessibility permission")
                 try require(!items.contains { AX.title($0) == Side.a.item(0) }, "The isolated Kawai state was not empty")
             }
+            log("Kawai status menu accessible (pid \(kawai.processIdentifier))")
             try openCompanions()
             if cases.contains("A5") && !runCase("A5", { try tiling(menu) }) {
                 try require(!wait.interrupted, "Interrupted")
@@ -169,8 +170,9 @@ private final class Session {
             log("NOT_RUN \(id) \(blocker ?? "setup incomplete")")
         }
         let clean = cleanup()
-        if outcomes.values.contains(false) || !clean { return 1 }
-        return outcomes.count == cases.count ? 0 : 2
+        if outcomes.values.contains(.failed) || !clean { return AcceptanceResult.failed.rawValue }
+        if outcomes.count != cases.count || outcomes.values.contains(.notRun) { return AcceptanceResult.notRun.rawValue }
+        return AcceptanceResult.passed.rawValue
     }
 
     private func clearTestRecovery() throws {
@@ -320,11 +322,15 @@ private final class Session {
         do {
             try require(!wait.interrupted, "Interrupted")
             try run()
-            outcomes[id] = true
+            outcomes[id] = .passed
             log("PASS \(id)")
             return true
+        } catch let blocker as KawaiStatusUnavailable {
+            outcomes[id] = .notRun
+            log("NOT_RUN \(id) \(blocker)")
+            return false
         } catch {
-            outcomes[id] = false
+            outcomes[id] = .failed
             log("FAIL \(id) \(error)")
             return false
         }
@@ -413,7 +419,7 @@ private final class Session {
             try page(side).window.click(page(side).editor)
             try verifySwitch(side, marker: "click\(side.rawValue)", origins: origins)
         }
-        // Menu inspection can acquire keyboard focus on the floating panel. Check the group after the input sequence.
+        // Tracking the status menu can acquire keyboard focus. Check the group after the input sequence.
         for side in [Side.b, .a] {
             let from = page(side.other).window
             try require(from.isFocused && leads(side.other), "Expected the previous Safari foreground before the group shortcut")

@@ -73,32 +73,32 @@ final class Wave2Session {
     }
 
     func run(_ test: Wave2Case) -> Int32 {
-        let status: Int32
+        let status: AcceptanceResult
         do {
             try preflight()
             switch test {
             case .a4, .a4Layouts:
                 let desktops = try NativeDesktops(wait: wait)
                 let menu = try startKawai(needDrag: false)
-                status = exerciseDesktops(desktops, menu: menu, checkReorder: test == .a4) ? 0 : 1
+                status = exerciseDesktops(desktops, menu: menu, checkReorder: test == .a4)
             case .a5:
                 let menu = try startKawai(needDrag: true)
                 let browsers = try openSafari()
                 let companions = try openCompanions("drag", frames: [relative(0.68, 0.12, 0.28, 0.46),
                                                                        relative(0.70, 0.37, 0.28, 0.46)])
-                status = exerciseDrags(browsers, companions: companions, menu: menu) ? 0 : 1
+                status = exerciseDrags(browsers, companions: companions, menu: menu)
             case .a5DragAway:
                 try launchKawai()
                 let browsers = try openSafari()
                 let companions = try openCompanions("drag-away", frames: [relative(0.04, 0.12, 0.54, 0.60),
                                                                             relative(0.70, 0.37, 0.28, 0.46)])
-                status = exerciseDragAway(browsers[0], control: companions[0]) ? 0 : 1
+                status = exerciseDragAway(browsers[0], control: companions[0])
             }
         } catch {
             log("NOT_RUN \(test.label) \(error)")
-            status = 2
+            status = .notRun
         }
-        return cleanup() ? status : 1
+        return (cleanup() ? status : .failed).rawValue
     }
 
     private func preflight() throws {
@@ -154,13 +154,7 @@ final class Wave2Session {
     private func startKawai(needDrag: Bool) throws -> KawaiMenu {
         try launchKawai()
         let menu = KawaiMenu(pid: kawaiPID, wait: wait)
-        let titles: [String]
-        do { titles = try menu.inspect { $0.map(AX.title) } }
-        catch {
-            log("Initial Kawai menu access: \(error)")
-            try exposeCommandEntry(force: true)
-            titles = try menu.inspect { $0.map(AX.title) }
-        }
+        let titles = try menu.inspect { $0.map(AX.title) }
         try require(!titles.contains("開啟輔助使用權限…"), "Grant the prepared Wave 2 Kawai copy Accessibility access")
         if needDrag {
             try require(!titles.contains("啟用拖曳監聽…"), "Enable Input Monitoring for the prepared Wave 2 Kawai copy")
@@ -172,36 +166,6 @@ final class Wave2Session {
                         "Kawai could not identify the current native desktop")
         }
         return menu
-    }
-
-    func exposeCommandEntry(force: Bool = false) throws {
-        let app = AX.app(kawaiPID)
-        func hasEntry() -> Bool {
-            if let bar = AX.element(app, kAXExtrasMenuBarAttribute),
-               AX.children(bar).contains(where: { AX.frame($0) != nil }) { return true }
-            return AX.windows(app)?.contains { AX.title($0) == "Kawai" && AX.frame($0) != nil } == true
-        }
-        guard force || !hasEntry() else { return }
-        log("Requesting normal reopen of staged Kawai pid=\(kawaiPID)")
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
-        configuration.addsToRecentItems = false
-        var reopened: Result<pid_t, Error>?
-        NSWorkspace.shared.openApplication(at: build.appendingPathComponent("Kawai Wave 2.app"),
-                                           configuration: configuration) { running, error in
-            DispatchQueue.main.async {
-                if let running { reopened = .success(running.processIdentifier) }
-                else { reopened = .failure(error ?? AcceptanceError("Launch Services did not return Kawai")) }
-            }
-        }
-        let result = try wait.until("Kawai reopen reply") { reopened }
-        let pid = try result.get()
-        try require(pid == kawaiPID, "Reopen returned a different Kawai process \(pid)")
-        defer {
-            let frames = QuartzWindow.onScreen().filter { $0.pid == kawaiPID }.map(\.frame)
-            log("Reopen pid=\(pid) AX windows=\(AX.windows(app)?.map(AX.title) ?? []) Quartz frames=\(frames)")
-        }
-        try wait.check("Kawai command entry after normal reopen", timeout: 3, hasEntry)
     }
 
     private func launch(_ name: String, executable: String, id: String, arguments: [String] = []) throws -> pid_t {

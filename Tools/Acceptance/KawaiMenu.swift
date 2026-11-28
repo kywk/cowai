@@ -2,6 +2,14 @@ import AppKit
 import ApplicationServices
 import Carbon
 
+struct KawaiStatusUnavailable: Error, CustomStringConvertible {
+    let reason: String
+
+    var description: String {
+        "\(reason). Reveal the menu bar or use a display with room for the Kawai status item."
+    }
+}
+
 @MainActor
 final class KawaiMenu {
     private static let createCommand = "建立群組…"
@@ -78,74 +86,120 @@ final class KawaiMenu {
     }
 
     private func open() throws -> (menu: AXUIElement, entry: AXUIElement) {
-        let status = try wait.until("Kawai command entry (pid \(pid), windows \(AX.windows(app)?.map(AX.title) ?? []))") {
-            if let bar = AX.element(app, kAXExtrasMenuBarAttribute) {
-                let items = AX.children(bar).filter { [kAXMenuBarItemRole, kAXButtonRole].contains(AX.role($0)) }
-                if let item = items.first(where: { AX.title($0).contains("Kawai")
-                    || AX.get($0, kAXDescriptionAttribute, as: String.self)?.contains("Kawai") == true })
-                    ?? (items.count == 1 ? items.first : nil) { return item }
+        var extrasResult = AXError.noValue
+        let status: AXUIElement
+        do {
+            status = try wait.until("Kawai status item") {
+                var value: CFTypeRef?
+                extrasResult = AXUIElementCopyAttributeValue(app, kAXExtrasMenuBarAttribute as CFString, &value)
+                guard extrasResult == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+                    return nil
+                }
+                return AX.children(value as! AXUIElement).first {
+                    AX.pid($0) == pid && [kAXMenuBarItemRole, kAXButtonRole].contains(AX.role($0))
+                        && (AX.get($0, kAXIdentifierAttribute, as: String.self) == "KawaiStatusItem"
+                            || AX.title($0) == "Kawai"
+                            || AX.get($0, kAXDescriptionAttribute, as: String.self) == "Kawai"
+                            || AX.get($0, kAXHelpAttribute, as: String.self) == "Kawai 視窗群組")
+                }
             }
-            for panel in AX.windows(app) ?? [] where AX.title(panel) == "Kawai" {
-                if let button = AX.children(panel).first(where: { AX.role($0) == kAXMenuButtonRole }) { return button }
+        } catch {
+            guard !wait.interrupted, NSRunningApplication(processIdentifier: pid)?.isTerminated == false else {
+                throw error
             }
-            return nil as AXUIElement?
+            throw KawaiStatusUnavailable(reason: "macOS exposed no owned Kawai status item (pid \(pid), AXExtrasMenuBar \(extrasResult.rawValue))")
         }
+
         func visibleMenu() -> AXUIElement? {
             let shown = AX.element(status, kAXShownMenuUIElementAttribute).map { [$0] } ?? []
-            return (shown + AX.children(status)).first { AX.role($0) == kAXMenuRole && isShowing($0) }
+            return (shown + AX.children(status)).first {
+                AX.pid($0) == pid && AX.role($0) == kAXMenuRole && isShowing($0, from: status)
+            }
         }
-        if let frame = AX.frame(status) {
-            try Input.click(CGPoint(x: frame.midX, y: frame.midY))
-        } else {
-            try AX.perform(kAXPressAction, on: status)
+
+        // AX can activate a published status item even when it has no usable coordinates.
+        var action = kAXPressAction
+        var pressed = AXUIElementPerformAction(status, action as CFString)
+        if pressed == .actionUnsupported {
+            var actions: CFArray?
+            if AXUIElementCopyActionNames(status, &actions) == .success,
+               let actions = actions as? [String], actions.contains(kAXShowMenuAction) {
+                action = kAXShowMenuAction
+                pressed = AXUIElementPerformAction(status, action as CFString)
+            }
         }
-        return (try wait.until("Kawai's open command menu", visibleMenu), status)
+        if pressed == .success || pressed == .cannotComplete {
+            if let menu = try? wait.until("Kawai status menu after \(action)", timeout: 1.5, visibleMenu) {
+                return (menu, status)
+            }
+            try require(!wait.interrupted, "Interrupted opening Kawai's status menu")
+        }
+        guard let point = verifiedPoint(for: status) else {
+            throw KawaiStatusUnavailable(reason: "Kawai status item has no verified on-screen hit after \(action) returned \(pressed.rawValue)")
+        }
+        try Input.click(point)
+        return (try wait.until("Kawai status menu after a verified click", visibleMenu), status)
     }
 
-    private func isShowing(_ menu: AXUIElement) -> Bool {
-        // AppKit can expose the previous menu's AX children after tracking has ended.
-        guard let row = AX.children(menu).first(where: { AX.title($0) == Self.createCommand }),
-              let frame = AX.frame(row) else { return false }
-        var hit: AXUIElement?
-        return AXUIElementCopyElementAtPosition(AX.system, Float(frame.midX), Float(frame.midY), &hit) == .success
-            && AX.equals(hit, row)
+    private func isShowing(_ menu: AXUIElement, from entry: AXUIElement) -> Bool {
+        guard let row = AX.children(menu).first(where: { AX.title($0) == Self.createCommand }) else { return false }
+        // AppKit can retain the menu in AXChildren after tracking ends.
+        return AX.equals(AX.element(entry, kAXShownMenuUIElementAttribute), menu) || verifiedPoint(for: row) != nil
+    }
+
+    private func verifiedPoint(for element: AXUIElement) -> CGPoint? {
+        Self.verifiedPoint(for: element, owner: pid, frame: AX.frame(element)) { point in
+            var display: CGDirectDisplayID = 0
+            var count: UInt32 = 0
+            guard CGGetDisplaysWithPoint(point, 1, &display, &count) == .success, count > 0 else { return nil }
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(AX.system, Float(point.x), Float(point.y), &hit) == .success else { return nil }
+            return hit
+        }
+    }
+
+    static func verifiedPoint(for element: AXUIElement, owner: pid_t, frame: CGRect?,
+                              hitTest: (CGPoint) -> AXUIElement?) -> CGPoint? {
+        guard AX.pid(element) == owner, let frame, !frame.isEmpty else { return nil }
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        guard point.x.isFinite, point.y.isFinite, let hit = hitTest(point),
+              AX.pid(hit) == owner, AX.equals(hit, element) else { return nil }
+        return point
     }
 
     private func item(at path: [String], in root: AXUIElement) throws -> AXUIElement {
         var menu = root
         for (index, title) in path.enumerated() {
             let item = try wait.until("Kawai menu item \(title)", timeout: 2) {
-                AX.children(menu).first { AX.title($0) == title }
+                AX.children(menu).first { AX.pid($0) == pid && AX.title($0) == title }
             }
             if index == path.count - 1 { return item }
-            if let frame = AX.frame(item), !frame.isEmpty,
+            if let point = verifiedPoint(for: item),
                let hover = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
-                                   mouseCursorPosition: CGPoint(x: frame.midX, y: frame.midY), mouseButton: .left) {
+                                   mouseCursorPosition: point, mouseButton: .left) {
                 hover.post(tap: .cghidEventTap)
                 pump(0.35)
             } else {
                 try AX.perform(kAXPressAction, on: item)
             }
             menu = try wait.until("Kawai submenu \(title)", timeout: 2) {
-                AX.children(item).first { AX.role($0) == kAXMenuRole }
+                AX.children(item).first { AX.pid($0) == pid && AX.role($0) == kAXMenuRole }
             }
         }
         throw AcceptanceError("Missing Kawai menu path")
     }
 
     private func dismiss(_ menu: AXUIElement, from entry: AXUIElement) throws {
-        guard isShowing(menu) else { return }
-        let result = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+        guard isShowing(menu, from: entry) else { return }
+        _ = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
         pump(0.06)
-        if isShowing(menu) {
-            // A successful AXCancel can leave the floating menu tracking. Clicking its
-            // entry releases tracking and lets AppKit deliver the selected command.
-            if let frame = AX.frame(entry) {
-                try Input.click(CGPoint(x: frame.midX, y: frame.midY))
-            } else if result != .success {
+        if isShowing(menu, from: entry) {
+            if let point = verifiedPoint(for: entry) {
+                try Input.click(point)
+            } else {
                 try Input.key(kVK_Escape, to: pid)
             }
         }
-        try wait.check("Kawai command menu to close", timeout: 2) { !isShowing(menu) }
+        try wait.check("Kawai status menu to close", timeout: 2) { !isShowing(menu, from: entry) }
     }
 }
