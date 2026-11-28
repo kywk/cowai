@@ -44,13 +44,50 @@ private final class PointerDrag {
     }
 }
 
+private struct DragPreview {
+    private let pid: pid_t
+    private let existing: Set<CGWindowID>
+    private let layer = Int(CGWindowLevelForKey(.floatingWindow))
+
+    init(pid: pid_t, windows: [QuartzWindow] = QuartzWindow.onScreen()) {
+        self.pid = pid
+        existing = Set(windows.map(\.id))
+    }
+
+    func visible(in windows: [QuartzWindow] = QuartzWindow.onScreen()) -> [QuartzWindow] {
+        windows.filter { $0.pid == pid && $0.layer == layer && !existing.contains($0.id) }
+    }
+
+    func expect(_ frame: CGRect, wait: Wait) throws {
+        do {
+            let window = try wait.until("matching preview from Kawai before mouse-up", timeout: 2) {
+                visible().first { $0.frame.near(frame) }
+            }
+            log("A5 Kawai preview window=\(window.id) pid=\(window.pid) frame=\(window.frame)")
+        } catch {
+            log("A5 observed preview frames=\(visible().map(\.frame))")
+            throw error
+        }
+    }
+}
+
 extension Wave2Session {
-    func exerciseDragAway(_ browser: Pane, control: Pane) -> AcceptanceResult {
-        let edge = CGPoint(x: screen.minX + 6, y: screen.midY)
-        let preview = leftRight(0.5)[0]
-        let safari = runDragCase("drag-away Safari") { try dragAway(browser, edge: edge, preview: preview) }
-        let appKit = runDragCase("drag-away AppKit") { try dragAway(control, edge: edge, preview: preview) }
-        return dragResult([safari, appKit])
+    func exerciseDragAway(appKit: () throws -> Pane, safari: () throws -> Pane) -> AcceptanceResult {
+        func check(_ app: String, fixture: () throws -> Pane) -> AcceptanceResult {
+            let name = "drag-away \(app)"
+            guard !wait.interrupted else { log("NOT_RUN A5 \(name) interrupted"); return .notRun }
+            do {
+                let pane = try fixture()
+                return runDragCase(name) { try dragAway(pane) }
+            } catch {
+                log("NOT_RUN A5 \(name) fixture setup: \(error)")
+                return .notRun
+            }
+        }
+
+        let control = check("AppKit", fixture: appKit)
+        let browser = check("Safari", fixture: safari)
+        return dragResult([control, browser])
     }
 
     func exerciseDrags(_ browsers: [Pane], companions: [Pane], menu: KawaiMenu) -> AcceptanceResult {
@@ -61,7 +98,7 @@ extension Wave2Session {
         let results = [
             runDragCase("edge-snap") { try snap(browsers[0], at: edge, frame: half, menu: menu) },
             runDragCase("corner-snap") { try snap(browsers[1], at: corner, frame: quarter, menu: menu) },
-            runDragCase("drag-away") { try dragAway(browsers[0], edge: edge, preview: half) },
+            runDragCase("drag-away") { try dragAway(browsers[0]) },
             runDragCase("divider-persistence") { try divider([browsers[0], companions[0]], away: [browsers[1], companions[1]], menu: menu) }
         ]
         return dragResult(results)
@@ -90,28 +127,83 @@ extension Wave2Session {
         try expectFrames([pane], [original], label: "A5 restored \(pane.window.label)")
     }
 
-    private func dragAway(_ pane: Pane, edge: CGPoint, preview: CGRect) throws {
-        try AX.place(pane.window.element, relative(0.05, 0.12, 0.54, 0.60))
+    private func dragAway(_ pane: Pane) throws {
+        let window = pane.window
+        try AX.place(window.element, relative(0.05, 0.12, 0.54, 0.60))
         try focus(pane)
-        let start = try titleBarPoint(in: pane.window)
-        let original = try frameOf(pane.window)
-        let displacement = CGPoint(x: (workArea.width * 0.18).rounded(), y: (workArea.height * 0.10).rounded())
-        let interior = CGPoint(x: start.x + displacement.x, y: start.y + displacement.y)
-        log("A5 drag-away \(pane.window.label) original=\(original) release=\(interior)")
-        try drag(from: start, to: edge, preview: preview, away: interior, track: pane.window)
-        let moved: CGRect
+        let start = try titleBarPoint(in: window)
+        let original = try frameOf(window)
+        let onScreen = QuartzWindow.onScreen()
+        func quartzFrame(_ windows: [QuartzWindow] = QuartzWindow.onScreen()) -> CGRect? {
+            windows.first { $0.id == window.id && $0.pid == window.pid && $0.layer == 0 }?.frame
+        }
+        guard let originalQuartz = quartzFrame(onScreen) else {
+            throw AcceptanceError("\(window.label) has no visible Quartz frame before drag")
+        }
+        let distance = min((workArea.width * 0.18).rounded(), floor(workArea.maxX - originalQuartz.maxX - 8))
+        try require(distance > 20, "No room to move \(window.label) into the work area")
+        let interior = CGPoint(x: start.x + distance, y: start.y)
+        let edge = CGPoint(x: screen.minX + 6, y: interior.y)
+        let expectedMove = originalQuartz.offsetBy(dx: distance, dy: 0)
+        let expectedPreview = leftRight(0.5)[0]
+        let preview = DragPreview(pid: kawaiPID, windows: onScreen)
+        log("A5 drag-away \(window.label) AX=\(original) Quartz=\(originalQuartz) start=\(start) "
+            + "edge=\(edge) release=\(interior) expected preview=\(expectedPreview)")
+
+        func sameSize(_ frame: CGRect, as original: CGRect) -> Bool {
+            abs(frame.width - original.width) <= 2 && abs(frame.height - original.height) <= 2
+        }
+
+        let held: CGRect
         do {
-            moved = try wait.until("native move with the original size after leaving the edge") {
-                pane.window.frame.flatMap { frame in
-                    abs(frame.width - original.width) <= 2 && abs(frame.height - original.height) <= 2
-                        && hypot(frame.minX - original.minX, frame.minY - original.minY) > 20 ? frame : nil
-                }
+            let pointer = try PointerDrag(at: start)
+            defer { pointer.release() }
+            try pointer.move(to: interior, wait: wait)
+            let moved = try wait.until("native title-bar move before reaching the edge", timeout: 2) {
+                quartzFrame().flatMap { $0.near(expectedMove, tolerance: 4) ? $0 : nil }
             }
+            log("A5 drag-away held in the interior Quartz=\(moved)")
+
+            try pointer.move(to: edge, wait: wait)
+            try preview.expect(expectedPreview, wait: wait)
+            let atEdge: CGRect = try wait.until("native window moved toward the edge at its original size", timeout: 2) {
+                guard let frame = quartzFrame(), sameSize(frame, as: originalQuartz),
+                      moved.minX - frame.minX > 20 else { return nil }
+                return frame
+            }
+            log("A5 drag-away held at edge Quartz=\(atEdge)")
+
+            try pointer.move(to: interior, wait: wait)
+            held = try wait.until("preview cleared and native window moved away before mouse-up", timeout: 2) {
+                let windows = QuartzWindow.onScreen()
+                guard preview.visible(in: windows).isEmpty, let frame = quartzFrame(windows),
+                      sameSize(frame, as: originalQuartz), frame.minX - atEdge.minX > 20,
+                      abs(frame.minX - originalQuartz.minX) > 20 else { return nil }
+                return frame
+            }
+            log("A5 drag-away preview cleared before release Quartz=\(held)")
         } catch {
-            log("A5 drag-away after release frame=\(String(describing: pane.window.frame))")
+            log("A5 drag-away gesture failed; after release Quartz=\(String(describing: quartzFrame())) "
+                + "previews=\(preview.visible().map(\.frame)) expected interior=\(expectedMove)")
             throw error
         }
-        log("A5 drag-away actual=\(moved)")
+
+        let expectedAX = original.offsetBy(dx: held.minX - originalQuartz.minX, dy: held.minY - originalQuartz.minY)
+        pump(0.25)
+        do {
+            let released: (ax: CGRect, quartz: CGRect) = try wait.until("original size and held position after mouse-up with no Kawai preview") {
+                let windows = QuartzWindow.onScreen()
+                guard preview.visible(in: windows).isEmpty, let quartz = quartzFrame(windows),
+                      quartz.near(held), sameSize(quartz, as: originalQuartz),
+                      let ax = window.frame, ax.near(expectedAX), sameSize(ax, as: original) else { return nil }
+                return (ax, quartz)
+            }
+            log("A5 drag-away released AX=\(released.ax) Quartz=\(released.quartz) previews=[]")
+        } catch {
+            log("A5 drag-away after release expected AX=\(expectedAX) AX=\(String(describing: window.frame)) "
+                + "Quartz=\(String(describing: quartzFrame())) previews=\(preview.visible().map(\.frame))")
+            throw error
+        }
         try verifyFocus([pane])
     }
 
@@ -160,42 +252,29 @@ extension Wave2Session {
             for fraction: CGFloat in [0.25, 0.75, 0.90, 0.55] {
                 let point = CGPoint(x: (frame.minX + frame.width * fraction).rounded(), y: frame.minY + dy)
                 guard point.x >= frame.minX + 65,
-                      onScreen.first(where: { $0.frame.contains(point) })?.id == window.id else { continue }
+                      let hit = onScreen.first(where: { $0.frame.contains(point) }),
+                      hit.id == window.id, hit.pid == window.pid else { continue }
                 var element: AXUIElement?
-                if AXUIElementCopyElementAtPosition(AX.system, Float(point.x), Float(point.y), &element) == .success,
-                   let element, AX.pid(element) == window.pid, chrome.contains(AX.role(element)) { return point }
+                guard AXUIElementCopyElementAtPosition(AX.system, Float(point.x), Float(point.y), &element) == .success,
+                      let element, AX.pid(element) == window.pid else { continue }
+                let role = AX.role(element)
+                guard chrome.contains(role) else { continue }
+                log("A5 \(window.label) title-bar hit point=\(point) role=\(role)")
+                return point
             }
         }
         throw AcceptanceError("No exposed draggable title bar in \(window.label)")
     }
 
-    private func drag(from start: CGPoint, to end: CGPoint, preview: CGRect, away: CGPoint? = nil,
-                      track: FixtureWindow? = nil) throws {
-        let baseline = Set(QuartzWindow.onScreen().map(\.id))
-        let floating = Int(CGWindowLevelForKey(.floatingWindow))
-        func previews() -> [QuartzWindow] {
-            QuartzWindow.onScreen().filter { $0.pid == kawaiPID && $0.layer == floating && !baseline.contains($0.id) }
-        }
-        log("A5 drag start=\(start) target=\(end) expected preview=\(preview)")
+    private func drag(from start: CGPoint, to end: CGPoint, preview frame: CGRect) throws {
+        let preview = DragPreview(pid: kawaiPID)
+        log("A5 drag start=\(start) target=\(end) expected preview=\(frame)")
         do {
             let pointer = try PointerDrag(at: start)
             defer { pointer.release() }
             try pointer.move(to: end, wait: wait)
-            let window = try wait.until("matching preview from Kawai before mouse-up", timeout: 2) {
-                previews().first { $0.frame.near(preview) }
-            }
-            log("A5 Kawai preview window=\(window.id) pid=\(window.pid) frame=\(window.frame)")
-            if let away {
-                log("A5 drag-away at edge frame=\(String(describing: track?.frame))")
-                try pointer.move(to: away, wait: wait)
-                try wait.check("Kawai preview disappeared before mouse-up away from the edge", timeout: 2) { previews().isEmpty }
-                log("A5 preview cleared while pointer still held at \(away)")
-                log("A5 drag-away before release frame=\(String(describing: track?.frame))")
-            }
-        } catch {
-            log("A5 observed preview frames=\(previews().map(\.frame))")
-            throw error
+            try preview.expect(frame, wait: wait)
         }
-        try wait.check("Kawai preview cleared after drop", timeout: 2) { previews().isEmpty }
+        try wait.check("Kawai preview cleared after drop", timeout: 2) { preview.visible().isEmpty }
     }
 }
