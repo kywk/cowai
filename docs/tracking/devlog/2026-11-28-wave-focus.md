@@ -49,3 +49,15 @@ driver 優先辨識原生 sheet 與獨立對話框，也可在已識別的 Safar
 定向執行 `scripts/test.sh --filter 'WindowDialogTests|GroupSwitchReplayTests|RecoveryIntegrationTests'`，17 項通過。三種 modal 重播均由失敗轉為通過。
 
 `7347ede` 加入 `--a3-only`，並在實際按鍵前記錄 prompt root 與焦點控制項的 role、subrole、modal 狀態及 sheet 數量。`task/focus` 已納入 A1 選單追蹤修正 `159bb6b`。桌面交接後先單獨驗證 A3 的實際 AX 結構與 prompt 輸入，再以 `--groups-only` 確認 A1–A3 與清理。
+
+## 桌面交接後的驗收狀態
+
+使用 macOS 27.2.1、單螢幕和已授權終端機。交接快照確認 Quartz 可讀、AX 與事件派送可用，可見的既有 Safari 視窗 ID 為 `2088`。產品修正 `4d54cc6` 通過全套 35 項 Swift 測試，release app 與隔離驗收 bundle 通過簽章驗證。
+
+| 嘗試 | 實機觀察 |
+|---|---|
+| `C79D4C6D`、`3840DF8B` | A3 在開啟 Kawai 指令選單時受阻。Kawai 的 `AXMenuButton` 與 `AXMenuItem` 有矩形，但相同座標的 AX hit 是系統 WindowManager PID 639 的 `AXList`，Kawai 在 Quartz 的可見窗列表中沒有矩形。 |
+| `63C28615` | 對隔離 app 執行正常 reopen，Launch Services 回傳同一 PID 63386。WindowManager 仍持有目標座標的 AX hit，Kawai 可見窗列表仍為空。 |
+| `C4D12500` | 一次 4→1→4 往返後確認回到 Space 4，原順序 `[4, 1]` 與識別維持。啟用隔離 Kawai 後，按鈕命中 Kawai，四個測試視窗建立成功。接著開啟「實驗性原生桌面識別」選單逾時，A3 仍為 NOT_RUN。 |
+
+各次隔離執行均回報清理 PASS，含建立四個測試視窗的 `C4D12500`。最新候選的 A3 與合併 A1–A3 驗收尚待執行，先前 A1、A2 PASS 和 A3 prompt 中斷的證據見 `139783D4`。原始紀錄已存至 `/private/tmp/kawai-focus-diagnostics.ek2caZ`。浮動面板試驗已結束，該試驗在 `KawaiMenu.swift` 的未提交改動已還原，桌面操作權已交回 PM。
