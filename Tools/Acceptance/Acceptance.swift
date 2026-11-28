@@ -26,17 +26,19 @@ struct Acceptance {
         if args == ["--help"] {
             log("Run kawai-acceptance from the directory produced by Tools/Acceptance/prepare.sh.")
             log("Use --a1-only to run the membership case or --groups-only to run A1–A3.")
+            log("Use --a3-only to trace Safari activation and the owned prompt.")
             log("Use --replay-focus to verify editor readback with synthetic data.")
             return
         }
-        let groupsOnly = args.contains("--groups-only")
-        let a1Only = args.contains("--a1-only")
-        guard Set(args).isSubset(of: ["--terminal-host", "--groups-only", "--a1-only"]),
-              !(groupsOnly && a1Only), let executable = Bundle.main.executableURL else {
-            log("Usage: kawai-acceptance [--terminal-host] [--groups-only | --a1-only] | --replay-focus")
+        let options = ["--groups-only": ["A1", "A2", "A3"], "--a1-only": ["A1"], "--a3-only": ["A3"]]
+        let flags = Set(args)
+        let selected = flags.intersection(options.keys)
+        guard flags.isSubset(of: Set(options.keys).union(["--terminal-host"])),
+              selected.count <= 1, let executable = Bundle.main.executableURL else {
+            log("Usage: kawai-acceptance [--terminal-host] [--groups-only | --a1-only | --a3-only] | --replay-focus")
             exit(64)
         }
-        let cases = a1Only ? ["A1"] : groupsOnly ? ["A1", "A2", "A3"] : ["A1", "A2", "A3", "A5"]
+        let cases = selected.first.flatMap { options[$0] } ?? ["A1", "A2", "A3", "A5"]
 
         let lockPath = FileManager.default.temporaryDirectory.appendingPathComponent("local.kawai.acceptance.lock").path
         let lock = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
@@ -152,7 +154,7 @@ private final class Session {
                             "Kawai could not identify the current native desktop for focus-driven switching")
             }
             try establishGroups(menu)
-            if runCase("A1", { try membership(menu) }) {
+            if !cases.contains("A1") || runCase("A1", { try membership(menu) }) {
                 if cases.contains("A2") { _ = runCase("A2") { try switching(menu) } }
                 if cases.contains("A3") { _ = runCase("A3") { try activationAndDialog(menu) } }
             } else {
@@ -532,6 +534,8 @@ private final class Session {
                 && AX.equals(AX.focusedElement(safari.app), dialog.input)
         }
         try wait.check("focus in Safari's test dialog input", isDialogFocused)
+        logPromptAX(safari, root: dialog.root, input: dialog.input)
+        try require(isDialogFocused(), "Safari A's dialog lost focus before the shortcut")
         focusLog("A3 post shortcut ⌃⌥\(Side.b.slot) with Safari A's dialog open")
         try Input.key(Side.b.key, flags: shortcuts)
         pump(0.3)
@@ -545,6 +549,23 @@ private final class Session {
         try typeOnPage(.a, "afterdialog")
         try groupState(menu, a: 2, b: 2, active: .a)
         log("Safari A dialog accepted input across the B shortcut and returned focus to Safari A's page")
+    }
+
+    private func logPromptAX(_ safari: SafariFixtures, root: AXUIElement, input: AXUIElement) {
+        func describe(_ element: AXUIElement?) -> String {
+            guard let element else { return "unavailable" }
+            let subrole: String = AX.get(element, kAXSubroleAttribute) ?? "unavailable"
+            let modal = AX.get(element, kAXModalAttribute, as: Bool.self).map(String.init) ?? "unavailable"
+            return "\(AX.role(element))/\(subrole)/modal=\(modal)"
+        }
+        let window = AX.focusedWindow(safari.app)
+        let sheets = window.flatMap { AX.get($0, "AXSheets", as: [AXUIElement].self) }
+        let sheetChildren = window.map { AX.children($0).filter { AX.role($0) == kAXSheetRole }.count }
+        let topLevel = AX.element(input, kAXTopLevelUIElementAttribute)
+        let path = safari.dialogFocusPath(from: input).map { describe($0) }
+        focusLog("A3 prompt AX window=\(describe(window)), AXSheets=\(sheets.map { String($0.count) } ?? "unavailable"), "
+            + "childSheets=\(sheetChildren.map(String.init) ?? "unavailable"), root=\(describe(root)), "
+            + "rootIsWindow=\(AX.equals(window, root)), inputTopLevel=\(describe(topLevel)), focusPath=\(path)")
     }
 
     private func select(_ fixture: CompanionWindow) throws {
