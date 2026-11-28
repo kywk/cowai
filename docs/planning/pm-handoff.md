@@ -1,4 +1,6 @@
-# Kawai 下一輪 PM 交接
+# Kawai PM 交接基線 6bdb3fc
+
+以下保留交接時的派工與重現方式。後續需求已改為 macOS 狀態列工具，本輪結果與剩餘子案例見[整合紀錄](../tracking/integration.md)。
 
 接手基線為本機 `develop` 的 `6bdb3fc`。T1–T6 已整合，上輪 29 項自動測試通過。日用版的主要缺口是使用者從真實 app 操作時，群組成員、前景視窗與實際輸入偶爾不一致。各案例已取得的證據見[整合驗收紀錄](../tracking/integration.md)。
 
