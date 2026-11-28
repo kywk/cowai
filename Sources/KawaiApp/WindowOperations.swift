@@ -3,6 +3,11 @@ import ApplicationServices
 
 /// Window positions in this adapter use the Accessibility top-left coordinate space.
 enum WindowOperations {
+    struct Details {
+        let frame: CGRect
+        let minimumSize: CGSize
+    }
+
     static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
@@ -11,14 +16,60 @@ enum WindowOperations {
 
     static func frame(of window: AXUIElement) -> CGRect? {
         guard let position = attribute(kAXPositionAttribute, of: window),
-              let dimensions = attribute(kAXSizeAttribute, of: window),
-              CFGetTypeID(position) == AXValueGetTypeID(),
-              CFGetTypeID(dimensions) == AXValueGetTypeID() else { return nil }
+              let dimensions = attribute(kAXSizeAttribute, of: window) else { return nil }
+        return frame(position: position, dimensions: dimensions)
+    }
+
+    static func windows(of pid: pid_t) -> [AXUIElement] {
+        attribute(kAXWindowsAttribute, of: application(pid)) as? [AXUIElement] ?? []
+    }
+
+    static func details(of window: AXUIElement) -> Details? {
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute,
+                     kAXMinimizedAttribute, "AXFullScreen", kAXModalAttribute, kAXSheetsAttribute, "AXMinSize"]
+        var result: CFArray?
+        AXUIElementSetMessagingTimeout(window, 0.15)
+        guard AXUIElementCopyMultipleAttributeValues(window, names as CFArray, [], &result) == .success,
+              let values = result as? [AnyObject], values.count == names.count,
+              values[0] as? String == kAXWindowRole, values[1] as? String == kAXStandardWindowSubrole,
+              values[4] as? Bool != true, values[5] as? Bool != true, values[6] as? Bool != true,
+              (values[7] as? [AXUIElement])?.isEmpty != false,
+              let frame = frame(position: values[2], dimensions: values[3]) else { return nil }
+        return Details(frame: frame, minimumSize: size(from: values[8]) ?? .zero)
+    }
+
+    static func frontmostHasDialog() -> Bool {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid(),
+              let focused = attribute(kAXFocusedWindowAttribute, of: application(pid)),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+        let window = focused as! AXUIElement
+        AXUIElementSetMessagingTimeout(window, 0.15)
+        let subrole = attribute(kAXSubroleAttribute, of: window) as? String
+        return subrole == kAXDialogSubrole || subrole == kAXSystemDialogSubrole
+            || attribute(kAXRoleAttribute, of: window) as? String == kAXSheetRole
+            || attribute(kAXModalAttribute, of: window) as? Bool == true
+            || (attribute(kAXSheetsAttribute, of: window) as? [AXUIElement])?.isEmpty == false
+    }
+
+    private static func application(_ pid: pid_t) -> AXUIElement {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        return app
+    }
+
+    private static func frame(position: CFTypeRef, dimensions: CFTypeRef) -> CGRect? {
+        guard CFGetTypeID(position) == AXValueGetTypeID(), let size = size(from: dimensions) else { return nil }
         var point = CGPoint.zero
-        var size = CGSize.zero
-        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
-              AXValueGetValue(dimensions as! AXValue, .cgSize, &size) else { return nil }
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point), point.x.isFinite, point.y.isFinite else { return nil }
         return CGRect(origin: point, size: size)
+    }
+
+    private static func size(from value: CFTypeRef) -> CGSize? {
+        guard CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var size = CGSize.zero
+        guard AXValueGetValue(value as! AXValue, .cgSize, &size), size.width.isFinite, size.height.isFinite,
+              size.width >= 0, size.height >= 0 else { return nil }
+        return size
     }
 
     @discardableResult
@@ -32,7 +83,11 @@ enum WindowOperations {
         // Move first so the receiving display determines application size constraints.
         let move = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position)
         let resize = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, dimensions)
-        return move == .success && resize == .success
+        // Some apps adjust the origin when they clamp a resize.
+        if resize == .success {
+            return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) == .success
+        }
+        return move == .success
     }
 
     static func raise(_ window: AXUIElement) -> Bool {
@@ -43,12 +98,16 @@ enum WindowOperations {
         var pid: pid_t = 0
         guard AXUIElementGetPid(window, &pid) == .success,
               let app = NSRunningApplication(processIdentifier: pid) else { return false }
-        if #available(macOS 14, *) {
-            guard app.activate() else { return false }
-        } else {
-            guard app.activate(options: [.activateIgnoringOtherApps]) else { return false }
-        }
+        let raised = raise(window)
         let main = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
-        return raise(window) && main == .success
+        if !app.isActive {
+            if #available(macOS 14, *) {
+                _ = app.activate()
+            } else {
+                _ = app.activate(options: [.activateIgnoringOtherApps])
+            }
+        }
+        let focused = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        return focused == .success || main == .success || raised
     }
 }
