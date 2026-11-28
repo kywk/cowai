@@ -13,3 +13,5 @@
 | 3 | GUI 驗收 | t1b | 同程序 Safari 與 AppKit 測試工具 |
 
 [驗收結果與待辦](../tracking/integration.md)
+
+[下一輪 PM 交接任務與啟動 prompt](pm-handoff.md)
