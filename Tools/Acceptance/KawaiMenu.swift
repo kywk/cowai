@@ -4,6 +4,7 @@ import Carbon
 
 @MainActor
 final class KawaiMenu {
+    private static let createCommand = "建立群組…"
     private let pid: pid_t
     private let app: AXUIElement
     private let wait: Wait
@@ -15,40 +16,23 @@ final class KawaiMenu {
     }
 
     func inspect<T>(_ read: ([AXUIElement]) throws -> T) throws -> T {
-        let menu = try open()
-        defer { dismiss(menu) }
-        return try read(AX.children(menu))
+        try withMenu { try read(AX.children($0)) }
     }
 
     func perform(_ path: [String]) throws {
-        log("Kawai command " + path.joined(separator: " / "))
-        let menu = try open()
-        do {
+        let command = path.joined(separator: " / ")
+        log("Kawai command \(command)")
+        try withMenu { menu in
             let item = try item(at: path, in: menu)
             try require(AX.get(item, kAXEnabledAttribute, as: Bool.self) == true,
-                        "Kawai menu command disabled: \(path.joined(separator: " / "))")
-            // Use the normal menu-tracking path when the command has a visible row.
-            try Self.activate(frame: AX.frame(item), click: Input.click) {
-                log("Kawai command has no row frame, sending AXPress")
-                try AX.perform(kAXPressAction, on: item)
-            }
+                        "Kawai menu command disabled: \(command)")
+            try AX.perform(kAXPressAction, on: item)
             pump(0.2)
-        } catch {
-            dismiss(menu)
-            throw error
-        }
-    }
-
-    static func activate(frame: CGRect?, click: (CGPoint) throws -> Void, press: () throws -> Void) throws {
-        if let frame, !frame.isEmpty {
-            try click(CGPoint(x: frame.midX, y: frame.midY))
-        } else {
-            try press()
         }
     }
 
     func create(_ name: String) throws {
-        try perform(["建立群組…"])
+        try perform([Self.createCommand])
         let controls = try wait.until("Kawai naming dialog") {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid,
                   let dialog = AX.focusedWindow(app),
@@ -75,12 +59,25 @@ final class KawaiMenu {
     }
 
     func checkShortcut(group: String, slot: Int) throws {
-        let menu = try open()
-        defer { dismiss(menu) }
-        _ = try item(at: [group, "群組快捷鍵（⌃⌥\(slot)）"], in: menu)
+        try withMenu { menu in
+            _ = try item(at: [group, "群組快捷鍵（⌃⌥\(slot)）"], in: menu)
+        }
     }
 
-    private func open() throws -> AXUIElement {
+    private func withMenu<T>(_ read: (AXUIElement) throws -> T) throws -> T {
+        let (menu, entry) = try open()
+        let value: T
+        do {
+            value = try read(menu)
+        } catch {
+            try? dismiss(menu, from: entry)
+            throw error
+        }
+        try dismiss(menu, from: entry)
+        return value
+    }
+
+    private func open() throws -> (menu: AXUIElement, entry: AXUIElement) {
         let status = try wait.until("Kawai command entry (pid \(pid), windows \(AX.windows(app)?.map(AX.title) ?? []))") {
             if let bar = AX.element(app, kAXExtrasMenuBarAttribute) {
                 let items = AX.children(bar).filter { [kAXMenuBarItemRole, kAXButtonRole].contains(AX.role($0)) }
@@ -95,13 +92,23 @@ final class KawaiMenu {
         }
         func visibleMenu() -> AXUIElement? {
             let shown = AX.element(status, kAXShownMenuUIElementAttribute).map { [$0] } ?? []
-            return (shown + AX.children(status)).first { AX.role($0) == kAXMenuRole
-                && AX.children($0).contains { AX.title($0) == "建立群組…" } }
+            return (shown + AX.children(status)).first { AX.role($0) == kAXMenuRole && isShowing($0) }
         }
-        try Self.activate(frame: AX.frame(status), click: Input.click) {
+        if let frame = AX.frame(status) {
+            try Input.click(CGPoint(x: frame.midX, y: frame.midY))
+        } else {
             try AX.perform(kAXPressAction, on: status)
         }
-        return try wait.until("Kawai's open command menu", visibleMenu)
+        return (try wait.until("Kawai's open command menu", visibleMenu), status)
+    }
+
+    private func isShowing(_ menu: AXUIElement) -> Bool {
+        // AppKit can expose the previous menu's AX children after tracking has ended.
+        guard let row = AX.children(menu).first(where: { AX.title($0) == Self.createCommand }),
+              let frame = AX.frame(row) else { return false }
+        var hit: AXUIElement?
+        return AXUIElementCopyElementAtPosition(AX.system, Float(frame.midX), Float(frame.midY), &hit) == .success
+            && AX.equals(hit, row)
     }
 
     private func item(at path: [String], in root: AXUIElement) throws -> AXUIElement {
@@ -126,10 +133,19 @@ final class KawaiMenu {
         throw AcceptanceError("Missing Kawai menu path")
     }
 
-    private func dismiss(_ menu: AXUIElement) {
-        if AXUIElementPerformAction(menu, kAXCancelAction as CFString) != .success {
-            try? Input.key(kVK_Escape, to: pid)
-        }
+    private func dismiss(_ menu: AXUIElement, from entry: AXUIElement) throws {
+        guard isShowing(menu) else { return }
+        let result = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
         pump(0.06)
+        if isShowing(menu) {
+            // A successful AXCancel can leave the floating menu tracking. Clicking its
+            // entry releases tracking and lets AppKit deliver the selected command.
+            if let frame = AX.frame(entry) {
+                try Input.click(CGPoint(x: frame.midX, y: frame.midY))
+            } else if result != .success {
+                try Input.key(kVK_Escape, to: pid)
+            }
+        }
+        try wait.check("Kawai command menu to close", timeout: 2) { !isShowing(menu) }
     }
 }

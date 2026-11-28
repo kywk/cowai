@@ -25,13 +25,18 @@ struct Acceptance {
         }
         if args == ["--help"] {
             log("Run kawai-acceptance from the directory produced by Tools/Acceptance/prepare.sh.")
+            log("Use --a1-only to run the membership case or --groups-only to run A1–A3.")
             log("Use --replay-focus to verify editor readback with synthetic data.")
             return
         }
-        guard Set(args).isSubset(of: ["--terminal-host", "--groups-only"]), let executable = Bundle.main.executableURL else {
-            log("Usage: kawai-acceptance [--terminal-host] [--groups-only] | --replay-focus")
+        let groupsOnly = args.contains("--groups-only")
+        let a1Only = args.contains("--a1-only")
+        guard Set(args).isSubset(of: ["--terminal-host", "--groups-only", "--a1-only"]),
+              !(groupsOnly && a1Only), let executable = Bundle.main.executableURL else {
+            log("Usage: kawai-acceptance [--terminal-host] [--groups-only | --a1-only] | --replay-focus")
             exit(64)
         }
+        let cases = a1Only ? ["A1"] : groupsOnly ? ["A1", "A2", "A3"] : ["A1", "A2", "A3", "A5"]
 
         let lockPath = FileManager.default.temporaryDirectory.appendingPathComponent("local.kawai.acceptance.lock").path
         let lock = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
@@ -48,7 +53,8 @@ struct Acceptance {
             source.resume()
             return source
         }
-        let session = Session(build: executable.resolvingSymlinksInPath().deletingLastPathComponent(), wait: wait, terminalHost: args.contains("--terminal-host"), groupsOnly: args.contains("--groups-only"))
+        let session = Session(build: executable.resolvingSymlinksInPath().deletingLastPathComponent(),
+                              wait: wait, terminalHost: args.contains("--terminal-host"), cases: cases)
         let status = withExtendedLifetime(signals) { session.run() }
         close(lock)
         exit(status)
@@ -111,11 +117,11 @@ private final class Session {
     private var workArea = CGRect.zero
     private let shortcuts: CGEventFlags = [.maskControl, .maskAlternate]
 
-    private let groupsOnly: Bool
+    private let cases: [String]
     private let terminalHost: Bool
 
-    init(build: URL, wait: Wait, terminalHost: Bool, groupsOnly: Bool) {
-        self.groupsOnly = groupsOnly
+    init(build: URL, wait: Wait, terminalHost: Bool, cases: [String]) {
+        self.cases = cases
         self.terminalHost = terminalHost
         self.build = build
         self.wait = wait
@@ -134,7 +140,7 @@ private final class Session {
                 try require(!items.contains { AX.title($0) == Side.a.item(0) }, "The isolated Kawai state was not empty")
             }
             try openCompanions()
-            if !groupsOnly && !runCase("A5", { try tiling(menu) }) {
+            if cases.contains("A5") && !runCase("A5", { try tiling(menu) }) {
                 try require(!wait.interrupted, "Interrupted")
                 for side in Side.allCases { try AX.place(companion(side).window.element, companionFrame(side)) }
             }
@@ -146,20 +152,23 @@ private final class Session {
                             "Kawai could not identify the current native desktop for focus-driven switching")
             }
             try establishGroups(menu)
-            _ = runCase("A2") { try switching(menu) }
-            _ = runCase("A3") { try activationAndDialog(menu) }
-            _ = runCase("A1") { try membership(menu) }
+            if runCase("A1", { try membership(menu) }) {
+                if cases.contains("A2") { _ = runCase("A2") { try switching(menu) } }
+                if cases.contains("A3") { _ = runCase("A3") { try activationAndDialog(menu) } }
+            } else {
+                blocker = "A1 did not finish restoring both groups"
+            }
         } catch {
             blocker = String(describing: error)
             log("Setup stopped: \(error)")
         }
 
-        for id in (groupsOnly ? ["A1", "A2", "A3"] : ["A1", "A2", "A3", "A5"]) where outcomes[id] == nil {
+        for id in cases where outcomes[id] == nil {
             log("NOT_RUN \(id) \(blocker ?? "setup incomplete")")
         }
         let clean = cleanup()
         if outcomes.values.contains(false) || !clean { return 1 }
-        return outcomes.count == (groupsOnly ? 3 : 4) ? 0 : 2
+        return outcomes.count == cases.count ? 0 : 2
     }
 
     private func clearTestRecovery() throws {

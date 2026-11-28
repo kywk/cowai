@@ -25,4 +25,4 @@ Cleanup uses captured AX identities to close the run’s Safari windows and veri
 
 Use `--terminal-host` to launch the staged executable directly from an authorized terminal. This exercises a distinct permission context from Finder launch. Use `--groups-only` to run A1–A3.
 
-Run `Tools/Acceptance/test-menu.sh` for a headless replay of A1’s remove command and reopened group counts.
+Use `--a1-only` to reproduce the membership case on its own. In a full group run, A1 restores both groups before the shortcut and dialog cases.
