@@ -8,6 +8,8 @@ let package = Package(
         .target(name: "KawaiCore"),
         .target(name: "KawaiFocus"),
         .target(name: "KawaiSpaces"),
+        .target(name: "KawaiTiling"),
+        .testTarget(name: "KawaiTilingTests", dependencies: ["KawaiTiling"]),
         .testTarget(name: "KawaiCoreTests", dependencies: ["KawaiCore"])
     ]
 )
