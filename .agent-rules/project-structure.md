@@ -1,28 +1,16 @@
-# 專案目錄結構
+# 專案目錄與修改歸屬
 
 [主規範](../AGENTS.md)
 
-## 用途
-
-專案目錄結構與文件歸屬
-
-```text
-./
-├── .agent-rules/
-│   ├── project-structure.md  # 專案目錄結構與文件歸屬
-│   ├── tech-stack.md  # 技術堆疊與開發環境規範
-│   ├── tracking.md  # 專案追蹤規則的待填範本
-│   └── verification.md  # 驗證與完成條件的待填範本
-├── docs/
-│   ├── architecture/  # 架構文件
-│   ├── guides/  # 操作與使用指南
-│   ├── planning/  # 實作里程碑與任務分工
-│   ├── requirements/  # 需求文件
-│   ├── research/  # 研究資料
-│   └── tracking/  # 專案追蹤主目錄（日誌、交接）
-│       ├── devlog/  # 開發過程與驗證紀錄
-│       └── handoff/  # 目前狀態與接續事項
-└── AGENTS.md  # 專案主規範與細部規範索引
-```
-
-此為本次選定骨架，既有專案的其他內容不在本清單內；後續調整時同步維護。
+| 路徑 | 歸屬 |
+|---|---|
+| Sources/KawaiApp | macOS 選單列與群組協調，整合平台事件及視窗操作 |
+| Sources/KawaiCore | 純 Swift 群組、分割與切換狀態模型 |
+| Sources/KawaiFocus、Sources/KawaiSpaces | AX 焦點與原生桌面觀察器 |
+| Sources/KawaiTiling | 幾何、快捷鍵、拖曳預覽與共同分隔線 |
+| Sources/KawaiRecovery | 設定存取、成員重新綁定與顯示器還原 |
+| Tests、Tools | 自動測試、實機探針與驗收工具 |
+| scripts | 測試與本機 app 打包入口 |
+| docs/requirements、docs/architecture | 行為合約與架構 |
+| docs/planning、docs/research | 實作計畫、分工及選型依據 |
+| docs/guides、docs/tracking | 驗收流程、實驗結果與交接 |
