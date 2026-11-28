@@ -358,8 +358,11 @@ private final class Session {
 
     private func membership(_ menu: KawaiMenu) throws {
         try select(page(.b))
-        try focusedAction(menu, ["將目前視窗移出群組"], on: page(.b).window)
+        let target = page(.b).window
+        log("A1 removal target \(target.label) pid=\(target.pid) window=\(target.id)")
+        try focusedAction(menu, ["將目前視窗移出群組"], on: target)
         try groupState(menu, a: 2, b: 1)
+        log("A1 reopened menu showed A (2), B (1)")
         try select(page(.a))
         try focusedAction(menu, [Side.a.item(2), "切換至此群組"], on: page(.a).window)
         try wait.check("group A Safari focus and companion order") { page(.a).window.isFocused && leads(.a) }
@@ -371,7 +374,6 @@ private final class Session {
         try require(leads(.a), "Selecting the removed Safari window raised the other companion")
         try focusedAction(menu, [Side.b.item(1), "將目前視窗加入此群組"], on: page(.b).window)
         try groupState(menu, a: 2, b: 2, active: .a)
-        // Give A2 a controlled A foreground and an established A-over-B companion order.
         try select(page(.a))
         try wait.check("initial A focus and order") { page(.a).window.isFocused && leads(.a) }
         log("Groups A and B each have one Safari window and one companion. Removed Safari B accepted typing while A stayed selected")
