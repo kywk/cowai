@@ -9,6 +9,8 @@ let package = Package(
         .target(name: "KawaiFocus"),
         .target(name: "KawaiSpaces"),
         .target(name: "KawaiTiling"),
+        .target(name: "KawaiRecovery"),
+        .testTarget(name: "KawaiRecoveryTests", dependencies: ["KawaiRecovery"]),
         .testTarget(name: "KawaiTilingTests", dependencies: ["KawaiTiling"]),
         .testTarget(name: "KawaiCoreTests", dependencies: ["KawaiCore"])
     ]
