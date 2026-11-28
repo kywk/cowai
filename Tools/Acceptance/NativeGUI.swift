@@ -43,6 +43,26 @@ final class Wait {
     }
 }
 
+struct EditorReadback {
+    let marker: String
+    let previousTarget: String
+    let previousSibling: String
+    let selection: NSRange?
+
+    func matches(target: String?, sibling: String?) -> Bool {
+        guard var target, sibling == previousSibling else { return false }
+        if let selection, selection.length > 0 {
+            let previous = previousTarget as NSString
+            if (0...previous.length).contains(selection.location),
+               selection.length <= previous.length - selection.location,
+               target == previous.replacingCharacters(in: selection, with: marker) { return true }
+        }
+        guard let range = target.range(of: marker) else { return false }
+        target.removeSubrange(range)
+        return target == previousTarget
+    }
+}
+
 enum AX {
     static let system = AXUIElementCreateSystemWide()
 
@@ -65,6 +85,16 @@ enum AX {
     static func title(_ element: AXUIElement) -> String { get(element, kAXTitleAttribute) ?? "" }
     static func role(_ element: AXUIElement) -> String { get(element, kAXRoleAttribute) ?? "" }
     static func value(_ element: AXUIElement) -> String? { get(element, kAXValueAttribute) }
+
+    static func selectedTextRange(_ element: AXUIElement) -> NSRange? {
+        guard let value: CFTypeRef = get(element, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0 else {
+            return nil
+        }
+        return NSRange(location: range.location, length: range.length)
+    }
 
     static func equals(_ lhs: AXUIElement?, _ rhs: AXUIElement) -> Bool {
         lhs.map { CFEqual($0, rhs) } ?? false
@@ -92,9 +122,11 @@ enum AX {
     static func windows(_ app: AXUIElement) -> [AXUIElement]? { get(app, kAXWindowsAttribute) }
     static func focusedWindow(_ app: AXUIElement) -> AXUIElement? { element(app, kAXFocusedWindowAttribute) }
     static func focusedElement(_ app: AXUIElement) -> AXUIElement? { element(app, kAXFocusedUIElementAttribute) }
+    static var keyboardApplicationPID: pid_t? { element(system, kAXFocusedApplicationAttribute).flatMap(pid) }
 
     static func sheets(_ window: AXUIElement) -> [AXUIElement] {
-        get(window, "AXSheets") ?? children(window).filter { role($0) == kAXSheetRole }
+        if let sheets: [AXUIElement] = get(window, "AXSheets"), !sheets.isEmpty { return sheets }
+        return children(window).filter { role($0) == kAXSheetRole }
     }
 
     static func hasDialog(_ window: AXUIElement) -> Bool {

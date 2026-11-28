@@ -12,7 +12,7 @@ Open Safari on the current desktop. Quit any running Kawai instance and dismiss 
 
 | Case | Checks |
 | --- | --- |
-| A1 | Create and name two groups from the status menu. Assign a Safari window and an AppKit companion to each. Remove Safari B, type into it while group A stays selected, then reassign B. |
+| A1 | Create and name two groups from Kawai’s command menu. Assign a Safari window and an AppKit companion to each. Remove Safari B, type into it while group A stays selected, then reassign B. |
 | A2 | Click Safari B and A, then switch back and forth with the registered group hotkeys. Check that the corresponding companion rises above the other one, that all four frames survive the switches, and that each typed marker appears only in the focused Safari editor. |
 | A3 | Activate Safari via the Dock and native Command-Tab. Compare the selected group against independently observed AX focus notifications. Exercise rapid A → B → A and complete a local Safari prompt while testing a group hotkey. The log records which activation routes produced an explicit window event. |
 | A5 sample | Apply left and right halves through the status menu, check the shared boundary and keyboard input to both AppKit windows, then restore both original frames. |
@@ -23,4 +23,6 @@ The run prints case results, fixture PIDs and window IDs, geometry and focus evi
 
 Cleanup uses captured AX identities to close the run’s Safari windows and verifies the pre-existing Safari windows are present. It terminates the prepared Kawai process and companion and removes the isolated preferences, recovery file, and local documents. Ctrl-C runs cleanup. Keep the prepared binaries for a rerun, or remove the preparation directory after acceptance.
 
-Use `--terminal-host` to launch the staged executable directly from an authorized terminal. This exercises a distinct permission context from Finder launch. Use `--groups-only` to run A1–A3 after a successful A5 sample.
+Use `--terminal-host` to launch the staged executable directly from an authorized terminal. This exercises a distinct permission context from Finder launch. Use `--groups-only` to run A1–A3.
+
+Run `Tools/Acceptance/test-menu.sh` for a headless replay of A1’s remove command and reopened group counts.
