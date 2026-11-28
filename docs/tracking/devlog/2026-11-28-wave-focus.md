@@ -39,3 +39,13 @@ PM 可依[驗收工具說明](../../../Tools/Acceptance/README.md)重新準備 a
 `/tmp/kawai-panel-wave1-tracking.log` 的 B6662855 run 使用上述 driver。A2 PASS，兩個快捷鍵的 marker 各自只抵達正確欄位，四窗位置維持。A3 再次通過 Dock、⌘Tab 及快速切換。送出 Safari A 的 AXPress 後，Safari 仍持有系統焦點，編輯焦點離開測試頁欄位，AX 仍回報 `AXStandardWindow` 和零個 sheet。
 
 driver 優先辨識原生 sheet 與獨立對話框，也可在已識別的 Safari A 視窗內，從具焦點的文字欄位向上尋找包含本輪 prompt 唯一文字的容器。清理時，只有在已識別的 prompt 欄位仍持有焦點才會以 Escape 代替 AXCancel。若等待仍逾時，driver 會記錄焦點元素的 AX role 路徑及是否仍停在測試按鈕。
+
+## 產品對話框防護
+
+`/tmp/kawai-panel-wave1-final.log` 的 139783D4 run 通過 A1、A2 和清理。A3 的 Dock、⌘Tab 與快速切換通過。第 75–78 行確認已辨識的 Safari A prompt 文字欄位持有焦點，送出 `⌃⌥2` 後 Safari B 取得焦點。這次可重現產品中斷正在操作的對話框。
+
+原防護只讀前景程序的 `AXFocusedWindow` 及其 `AXSheets`。B6662855 已觀察到 Safari 的視窗仍回報 `AXStandardWindow`，且 sheet 清單為空。重播的三種結構分別從視窗子元素、焦點控制項的 `AXTopLevelUIElement` 和父元素提供 modal 訊號，在原防護下都失敗。產品改為檢查這三個位置的 AX role、subrole 或 modal 屬性。一般文字編輯欄位及獨立對話框也列入回歸測試。
+
+定向執行 `scripts/test.sh --filter 'WindowDialogTests|GroupSwitchReplayTests|RecoveryIntegrationTests'`，17 項通過。三種 modal 重播均由失敗轉為通過。
+
+`7347ede` 加入 `--a3-only`，並在實際按鍵前記錄 prompt root 與焦點控制項的 role、subrole、modal 狀態及 sheet 數量。`task/focus` 已納入 A1 選單追蹤修正 `159bb6b`。桌面交接後先單獨驗證 A3 的實際 AX 結構與 prompt 輸入，再以 `--groups-only` 確認 A1–A3 與清理。

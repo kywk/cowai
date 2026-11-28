@@ -45,16 +45,59 @@ enum WindowOperations {
     }
 
     static func frontmostHasDialog() -> Bool {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid(),
-              let focused = attribute(kAXFocusedWindowAttribute, of: application(pid)),
-              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
-        let window = focused as! AXUIElement
-        AXUIElementSetMessagingTimeout(window, 0.15)
-        let subrole = attribute(kAXSubroleAttribute, of: window) as? String
-        return subrole == kAXDialogSubrole || subrole == kAXSystemDialogSubrole
-            || attribute(kAXRoleAttribute, of: window) as? String == kAXSheetRole
-            || attribute(kAXModalAttribute, of: window) as? Bool == true
-            || (attribute(sheetsAttribute, of: window) as? [AXUIElement])?.isEmpty == false
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid() else { return false }
+        return hasDialog(in: application(pid), read: dialogAttributes)
+    }
+
+    static func hasDialog(in app: AXUIElement, read: (AXUIElement, [String]) -> [String: AnyObject]) -> Bool {
+        let focus = read(app, [kAXFocusedWindowAttribute, kAXFocusedUIElementAttribute])
+        guard let window = element(focus[kAXFocusedWindowAttribute]) else { return false }
+
+        let dialogRoles = [kAXSheetRole, kAXDialogSubrole, kAXSystemDialogSubrole]
+        let dialogFields = [kAXRoleAttribute, kAXSubroleAttribute, kAXModalAttribute]
+        func isDialog(_ attributes: [String: AnyObject]) -> Bool {
+            let role = attributes[kAXRoleAttribute] as? String
+            let subrole = attributes[kAXSubroleAttribute] as? String
+            return dialogRoles.contains(role ?? "") || subrole == kAXDialogSubrole || subrole == kAXSystemDialogSubrole
+                || attributes[kAXModalAttribute] as? Bool == true
+        }
+
+        let windowAttributes = read(window, dialogFields + [sheetsAttribute])
+        if isDialog(windowAttributes) || (windowAttributes[sheetsAttribute] as? [AXUIElement])?.isEmpty == false {
+            return true
+        }
+
+        // A sheet or dialog can own the focused control while AXFocusedWindow still names its host window.
+        if let control = element(focus[kAXFocusedUIElementAttribute]), !CFEqual(control, window) {
+            let controlAttributes = read(control, dialogFields + [kAXTopLevelUIElementAttribute, kAXParentAttribute])
+            if isDialog(controlAttributes) { return true }
+            if let topLevel = element(controlAttributes[kAXTopLevelUIElementAttribute]), !CFEqual(topLevel, window),
+               isDialog(read(topLevel, dialogFields)) { return true }
+
+            var parent = element(controlAttributes[kAXParentAttribute])
+            for _ in 0..<8 {
+                guard let ancestor = parent, !CFEqual(ancestor, window), !CFEqual(ancestor, app) else { break }
+                let attributes = read(ancestor, dialogFields + [kAXParentAttribute])
+                if isDialog(attributes) { return true }
+                parent = element(attributes[kAXParentAttribute])
+            }
+        }
+
+        let children = read(window, [kAXChildrenAttribute])[kAXChildrenAttribute] as? [AXUIElement] ?? []
+        return children.contains { dialogRoles.contains(read($0, [kAXRoleAttribute])[kAXRoleAttribute] as? String ?? "") }
+    }
+
+    private static func dialogAttributes(_ element: AXUIElement, _ names: [String]) -> [String: AnyObject] {
+        var result: CFArray?
+        AXUIElementSetMessagingTimeout(element, 0.15)
+        guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &result) == .success,
+              let values = result as? [AnyObject], values.count == names.count else { return [:] }
+        return Dictionary(uniqueKeysWithValues: zip(names, values))
+    }
+
+    private static func element(_ value: AnyObject?) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
     }
 
     static func draggableChrome(at point: CGPoint) -> Bool {
