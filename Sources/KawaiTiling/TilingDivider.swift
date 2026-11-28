@@ -44,7 +44,7 @@ extension TilingGeometry {
 }
 
 struct TilingDividerGeometry {
-    enum Side: CaseIterable {
+    enum Side {
         case leading, trailing
 
         var opposite: Side { self == .leading ? .trailing : .leading }

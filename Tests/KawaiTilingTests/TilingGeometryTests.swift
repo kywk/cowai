@@ -21,6 +21,8 @@ final class TilingGeometryTests: XCTestCase {
             (.third(.right), CGRect(x: -400, y: 0, width: 390, height: 900)),
             (.third(.bottom), CGRect(x: -1180, y: 0, width: 1170, height: 300)),
             (.third(.top), CGRect(x: -1180, y: 600, width: 1170, height: 300)),
+            (.middleThird(along: .x), CGRect(x: -790, y: 0, width: 390, height: 900)),
+            (.middleThird(along: .y), CGRect(x: -1180, y: 300, width: 1170, height: 300)),
             (.twoThirds(.left), CGRect(x: -1180, y: 0, width: 780, height: 900)),
             (.twoThirds(.right), CGRect(x: -790, y: 0, width: 780, height: 900)),
             (.twoThirds(.bottom), CGRect(x: -1180, y: 0, width: 1170, height: 600)),
@@ -115,5 +117,12 @@ final class TilingGeometryTests: XCTestCase {
         XCTAssertEqual(upper.trailingFrame.width, top.frame.width)
         XCTAssertNil(TilingGeometry.dividerLayout(for: TilingDivider(orientation: .horizontal, leading: top, trailing: bottom),
                                                  position: -500))
+
+        let origin = CGPoint(x: -450, y: -445)
+        let release = CGPoint(x: -450, y: -345)
+        var drag = TilingDragSession(target: .divider(divider), origin: origin)
+        drag.update(at: release, displays: [], edgeDistance: 16)
+        let displaced = try XCTUnwrap(TilingGeometry.dividerLayout(for: divider, position: -350))
+        XCTAssertEqual(drag.drop(at: release, displays: [], edgeDistance: 16), .divider(divider, displaced))
     }
 }

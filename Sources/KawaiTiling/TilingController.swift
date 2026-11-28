@@ -46,13 +46,13 @@ public final class TilingController {
         let hotKeys = hotKeys
         let mouseMonitor = mouseMonitor
         let panel = previewPanel
-        let release: @MainActor () -> Void = {
+        let release: @MainActor @Sendable () -> Void = {
             hotKeys.stop()
             mouseMonitor.stop()
             panel?.orderOut(nil)
         }
         if Thread.isMainThread {
-            MainActor.assumeIsolated { release() }
+            withMainRunLoop { release() }
         } else {
             DispatchQueue.main.async { release() }
         }
@@ -96,6 +96,9 @@ public final class TilingController {
     /// Call when the host removes a window from its live registry.
     public func forgetWindow(_ id: AnyHashable) {
         restoreFrames.removeValue(forKey: id)
+        if drag?.target.includes(windowID: id) == true || pendingDrop?.proposal.target.includes(windowID: id) == true {
+            cancelDrag()
+        }
     }
 
     /// Applies an action to the supplied snapshot or to the current focused window. Returns frame readback.
@@ -172,7 +175,7 @@ public final class TilingController {
             pendingDrop = (id, proposal)
             // Let AppKit finish native mouse tracking before changing a window frame.
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                MainActor.assumeIsolated { self?.commitDrop(id: id) }
+                withMainRunLoop { self?.commitDrop(id: id) }
             }
         case .cancelled:
             cancelDrag()
