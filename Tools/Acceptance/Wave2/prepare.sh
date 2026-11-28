@@ -9,7 +9,7 @@ wave=$(cd "$(dirname "$0")" && pwd -P)
 shared=$(dirname "$wave")
 spaces="$shared/../../Sources/CowaiSpaces"
 source_app=$(cd "$1" && pwd -P)
-app_id=local.kawai.WindowManager
+app_id=local.cowai.WindowManager
 wave_id="$app_id.Acceptance.Wave2"
 if [[ ! -x "$source_app/Contents/MacOS/cowai" ]] ||
    [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source_app/Contents/Info.plist") != "$app_id" ]]; then

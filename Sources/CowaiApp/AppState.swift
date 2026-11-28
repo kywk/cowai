@@ -15,7 +15,7 @@ struct AppState: Codable {
 
 struct AppStateStore {
     private let defaults: UserDefaults
-    private let key = "Kawai.AppState"
+    private let key = "cowai.AppState"
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 

@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-private let waveID = "local.kawai.WindowManager.Acceptance.Wave2"
+private let waveID = "local.cowai.WindowManager.Acceptance.Wave2"
 private let companionID = waveID + ".Companion"
 
 enum Wave2Case: String {
@@ -23,7 +23,7 @@ struct Wave2 {
             exit(64)
         }
 
-        let lockPath = FileManager.default.temporaryDirectory.appendingPathComponent("local.kawai.acceptance.lock").path
+        let lockPath = FileManager.default.temporaryDirectory.appendingPathComponent("local.cowai.acceptance.lock").path
         let lock = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard lock >= 0 else { log("NOT_RUN \(test.label) isolation lock unavailable"); exit(2) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
@@ -126,8 +126,8 @@ final class Wave2Session {
         workArea = CGRect(x: visible.minX, y: primary.frame.maxY - visible.maxY,
                           width: visible.width, height: visible.height)
         log("Primary display \(CGMainDisplayID()) screen=\(screen) workArea=\(workArea)")
-        for id in ["local.kawai.WindowManager", "local.kawai.WindowManager.Acceptance",
-                   "local.kawai.WindowManager.Acceptance.Companion", waveID, companionID] {
+        for id in ["local.cowai.WindowManager", "local.cowai.WindowManager.Acceptance",
+                   "local.cowai.WindowManager.Acceptance.Companion", waveID, companionID] {
             try require(NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty,
                         "Quit the running \(id) instance before starting Wave 2")
         }

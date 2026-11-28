@@ -40,4 +40,4 @@ Tools/Acceptance/prepare.sh .build/cowai.app
 
 cowai 常駐 macOS 選單列，從圖示選單的「結束 cowai」可退出。重啟後，cowai 會依文件識別重新綁定視窗；遇到多個可能的視窗，可在「重新綁定視窗」中手動指定。只有取得穩定桌面 UUID 的配置能跨程序復原。[整合驗收結果](docs/tracking/integration.md)
 
-專案原名 Kawai。cowai 沿用原有的 bundle identifier、群組設定與配置檔路徑，歷史驗收紀錄保留當時使用的名稱。
+正式版使用 bundle ID `local.cowai.WindowManager`，群組設定鍵為 `cowai.AppState`，視窗配置儲存在 `~/Library/Application Support/local.cowai.WindowManager/recovery.json`。

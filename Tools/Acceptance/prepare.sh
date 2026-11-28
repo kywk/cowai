@@ -13,7 +13,7 @@ fi
 tool_dir=$(cd "$(dirname "$0")" && pwd -P)
 source_app=$(cd "$1" && pwd -P)
 source_plist="$source_app/Contents/Info.plist"
-cowai_id=local.kawai.WindowManager
+cowai_id=local.cowai.WindowManager
 acceptance_id="$cowai_id.Acceptance"
 if [[ ! -x "$source_app/Contents/MacOS/cowai" ]] ||
    [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source_plist") != "$cowai_id" ]]; then

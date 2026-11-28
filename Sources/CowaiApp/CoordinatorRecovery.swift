@@ -86,7 +86,7 @@ final class CoordinatorRecovery {
 
     static let defaultStore = RecoveryStore(fileURL: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support", isDirectory: true)
-        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "local.kawai.WindowManager", isDirectory: true)
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "local.cowai.WindowManager", isDirectory: true)
         .appendingPathComponent("recovery.json"))
 
     init(store: RecoveryStore) {

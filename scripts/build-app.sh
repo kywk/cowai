@@ -10,7 +10,7 @@ install -m 755 "$bin/cowai" "$app/Contents/MacOS/cowai"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.kawai.WindowManager</string>
+<key>CFBundleIdentifier</key><string>local.cowai.WindowManager</string>
 <key>CFBundleExecutable</key><string>cowai</string>
 <key>CFBundleIconFile</key><string>cowai.icns</string>
 <key>CFBundleName</key><string>cowai</string>

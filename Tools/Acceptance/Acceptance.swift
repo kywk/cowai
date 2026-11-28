@@ -2,8 +2,8 @@ import AppKit
 import ApplicationServices
 import Carbon
 
-private let appID = "local.kawai.WindowManager.Acceptance"
-private let companionID = "local.kawai.WindowManager.Acceptance.Companion"
+private let appID = "local.cowai.WindowManager.Acceptance"
+private let companionID = "local.cowai.WindowManager.Acceptance.Companion"
 
 private func focusLog(_ message: String) {
     log("FOCUS \(Int(uptime() * 1_000))ms \(message)")
@@ -42,7 +42,7 @@ struct Acceptance {
         }
         let cases = selected.first.flatMap { options[$0] } ?? ["A1", "A2", "A3", "A5"]
 
-        let lockPath = FileManager.default.temporaryDirectory.appendingPathComponent("local.kawai.acceptance.lock").path
+        let lockPath = FileManager.default.temporaryDirectory.appendingPathComponent("local.cowai.acceptance.lock").path
         let lock = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
             log("NOT_RUN another acceptance run holds the isolation lock, or the lock is unavailable")
@@ -209,7 +209,7 @@ private final class Session {
                           width: visible.width, height: visible.height)
         log("Primary work area \(workArea)")
 
-        for id in ["local.kawai.WindowManager", appID, companionID] {
+        for id in ["local.cowai.WindowManager", appID, companionID] {
             try require(NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty,
                         "Quit the running \(id) instance before running acceptance")
         }
