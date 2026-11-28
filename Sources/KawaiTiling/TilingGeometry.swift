@@ -24,6 +24,7 @@ public enum TilingAction: Equatable {
     case half(TilingEdge)
     case quarter(TilingCorner)
     case third(TilingEdge)
+    case middleThird(along: TilingAxis)
     case twoThirds(TilingEdge)
     case center
     case maximize
@@ -134,6 +135,12 @@ public enum TilingGeometry {
             return slice(area, at: edge, count: 1, of: 2, minimum: minimum)
         case .third(let edge):
             return slice(area, at: edge, count: 1, of: 3, minimum: minimum)
+        case .middleThird(let axis):
+            let span = axis.span(of: area)
+            let length = span.upperBound - span.lowerBound
+            let pane = max(length / 3, axis.length(of: minimum))
+            let origin = span.lowerBound + (length - pane) / 2
+            return axis.replacingSpan(in: area, with: origin...(origin + pane))
         case .twoThirds(let edge):
             return slice(area, at: edge, count: 2, of: 3, minimum: minimum)
         case .quarter(let corner):
@@ -224,7 +231,7 @@ public enum TilingGeometry {
     }
 }
 
-enum TilingAxis {
+public enum TilingAxis: Equatable {
     case x, y
 
     var perpendicular: Self { self == .x ? .y : .x }

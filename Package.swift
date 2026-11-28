@@ -10,7 +10,10 @@ let package = Package(
         .target(name: "KawaiFocus"),
         .target(name: "KawaiSpaces"),
         .target(name: "KawaiTiling"),
-        .executableTarget(name: "KawaiApp", dependencies: ["KawaiCore", "KawaiFocus", "KawaiSpaces", "KawaiTiling"]),
+        .executableTarget(name: "KawaiApp", dependencies: ["KawaiCore", "KawaiFocus", "KawaiSpaces", "KawaiTiling", "KawaiRecovery"]),
+        .target(name: "KawaiRecovery"),
+        .testTarget(name: "KawaiRecoveryTests", dependencies: ["KawaiRecovery"]),
+        .testTarget(name: "KawaiTilingTests", dependencies: ["KawaiTiling"]),
         .testTarget(name: "KawaiCoreTests", dependencies: ["KawaiCore"])
     ]
 )

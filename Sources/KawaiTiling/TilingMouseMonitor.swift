@@ -48,11 +48,11 @@ final class TilingMouseMonitor {
         receive = nil
     }
 
-    fileprivate func handle(type: CGEventType, event: CGEvent) {
+    fileprivate func handle(type: CGEventType, at point: CGPoint) {
         switch type {
-        case .leftMouseDown: receive?(.down(event.unflippedLocation))
-        case .leftMouseDragged: receive?(.dragged(event.unflippedLocation))
-        case .leftMouseUp: receive?(.up(event.unflippedLocation))
+        case .leftMouseDown: receive?(.down(point))
+        case .leftMouseDragged: receive?(.dragged(point))
+        case .leftMouseUp: receive?(.up(point))
         case .tapDisabledByTimeout:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             receive?(.cancelled)
@@ -66,10 +66,14 @@ final class TilingMouseMonitor {
 
 private let tilingMouseCallback: CGEventTapCallBack = { _, type, event, context in
     if let context {
-        // The tap's source is installed on the main run loop.
-        MainActor.assumeIsolated {
-            Unmanaged<TilingMouseMonitor>.fromOpaque(context).takeUnretainedValue().handle(type: type, event: event)
+        let monitor = Unmanaged<TilingMouseMonitor>.fromOpaque(context).takeUnretainedValue()
+        let point: CGPoint
+        switch type {
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp: point = event.unflippedLocation
+        default: point = .zero
         }
+        // The tap's source is installed on the main run loop.
+        withMainRunLoop { monitor.handle(type: type, at: point) }
     }
     return Unmanaged.passUnretained(event)
 }

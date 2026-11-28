@@ -179,7 +179,11 @@ private final class LiveFocusProbe {
             log("raise skipped W\(label) because its app is in the background")
             return
         }
-        guard observer.currentFocusedWindow() != window else {
+        guard let current = observer.currentFocusedWindow() else {
+            log("raise skipped W\(label) because the current focused window is unavailable")
+            return
+        }
+        guard current != window else {
             log("raise skipped W\(label) because it already has focus")
             return
         }

@@ -1,7 +1,7 @@
 import AppKit
 import Carbon
 
-public struct TilingHotKey: Hashable {
+public struct TilingHotKey: Hashable, Sendable {
     /// A macOS virtual key code, such as `kVK_LeftArrow`.
     public let keyCode: UInt32
     /// Command, Option, Control, and Shift are supported.
@@ -129,7 +129,6 @@ private let tilingHotKeyHandler: EventHandlerUPP = { _, event, context in
                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
     guard status == noErr else { return OSStatus(eventNotHandledErr) }
     // The AppKit application event target dispatches on the main thread.
-    return MainActor.assumeIsolated {
-        Unmanaged<TilingHotKeyRegistry>.fromOpaque(context).takeUnretainedValue().handle(id)
-    }
+    let registry = Unmanaged<TilingHotKeyRegistry>.fromOpaque(context).takeUnretainedValue()
+    return withMainRunLoop { registry.handle(id) }
 }
