@@ -89,7 +89,7 @@ final class CoordinatorRecovery {
     private var dirty = false
     var rebinder = WindowRebinder<WindowID>()
     var excludedAutomaticWindows: Set<WindowID> = []
-    var task: Task<Void, Never>?
+    private(set) var candidatePositions: [WindowID: CGPoint] = [:]
     var sessionLayouts: [LayoutKey: SavedLayout] = [:]
     var observedHomes: [UUID: Home] = [:]
     var displaced: [UUID: Displaced] = [:]
@@ -97,7 +97,12 @@ final class CoordinatorRecovery {
     private var placementTopology: DisplayTopology?
     private var failedPlacements: [PlacementKey: (request: PlacementRequest, count: Int)] = [:]
     private var singletonWindows: [WindowID: TimeInterval] = [:]
-    private var ambiguousApps: Set<String> = []
+    private var ambiguousApps: [String: Set<pid_t>] = [:]
+    private var incompleteApps: Set<String> = []
+    private var quietCensuses = 0
+    private static let quietCensusesBeforeIdle = 3
+    private var refreshOnPoll: (@MainActor () -> Void)?
+    private(set) var pollTask: Task<Void, Never>?
 
     static let defaultStore = RecoveryStore(fileURL: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support", isDirectory: true)
@@ -124,11 +129,82 @@ final class CoordinatorRecovery {
         }
     }
 
+    deinit { pollTask?.cancel() }
+
+    var savedAppIDs: Set<String> {
+        Set(saved?.groups.flatMap { $0.members.map(\.identity.appID) } ?? [])
+    }
+
+    private var hasSavedMembers: Bool { saved?.groups.contains { !$0.members.isEmpty } == true }
+
+    var nextPollDelay: Duration? {
+        guard hasSavedMembers else { return nil }
+        return quietCensuses >= Self.quietCensusesBeforeIdle ? .seconds(5) : .seconds(1)
+    }
+
+    func startPolling(_ refresh: @escaping @MainActor () -> Void) {
+        guard refreshOnPoll == nil else { return }
+        refreshOnPoll = refresh
+        requestPoll()
+    }
+
+    func stopPolling() {
+        refreshOnPoll = nil
+        schedulePoll(after: nil)
+        invalidateCensus()
+    }
+
+    func requestPoll(for appID: String? = nil) {
+        if let appID, !savedAppIDs.contains(appID) { return }
+        quietCensuses = 0
+        schedulePoll(after: hasSavedMembers ? .zero : nil)
+    }
+
+    func applicationTerminated(_ processID: pid_t, appID: String) {
+        singletonWindows = singletonWindows.filter { $0.key.processID != processID }
+        // A replacement process can launch before a census sees the app absent.
+        if let remaining = ambiguousApps[appID]?.subtracting([processID]) {
+            ambiguousApps[appID] = remaining.isEmpty ? nil : remaining
+        }
+        requestPoll(for: appID)
+    }
+
+    func refreshAfterDesktopSettles() {
+        quietCensuses = 0
+        runPoll()
+    }
+
+    func scheduleNextPoll() { schedulePoll(after: nextPollDelay) }
+
+    private func runPoll() {
+        if hasSavedMembers { refreshOnPoll?() }
+        scheduleNextPoll()
+    }
+
+    private func schedulePoll(after delay: Duration?) {
+        pollTask?.cancel()
+        pollTask = nil
+        guard let delay, refreshOnPoll != nil else { return }
+        pollTask = Task { [weak self] in
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.pollTask = nil
+            self.runPoll()
+        }
+    }
+
     func update(_ state: RecoveryState) {
         guard let saved else { return }
+        let hadMembers = hasSavedMembers
         dirty = dirty || saved != state
         self.saved = state
         flush()
+        if hadMembers != hasSavedMembers {
+            quietCensuses = 0
+            scheduleNextPoll()
+        }
     }
 
     func flush() {
@@ -160,21 +236,35 @@ final class CoordinatorRecovery {
 
     func reconcile(_ census: RecoveryCensus, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard let saved else { return }
+        let previous = rebinder
+        let settled = observeCensus(census, now: now)
+        rebinder.reconcile(saved, windows: census.windows, incompleteAppIDs: census.incompleteAppIDs,
+                           settledAppOnly: settled, excludedAutomaticWindows: excludedAutomaticWindows)
+
+        // A short burst catches late windows after lifecycle events. Only a stable census backs off.
+        let pendingSingleton = singletonWindows.count != settled.count
+        let active = rebinder != previous || incompleteApps != census.incompleteAppIDs || pendingSingleton
+        quietCensuses = active ? 0 : min(quietCensuses + 1, Self.quietCensusesBeforeIdle)
+        incompleteApps = census.incompleteAppIDs
+    }
+
+    // Explicit actions contribute observations to the same settling history as scheduled polls.
+    @discardableResult
+    func observeCensus(_ census: RecoveryCensus, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Set<WindowID> {
+        candidatePositions = census.positions
         let byApp = Dictionary(grouping: census.windows, by: { $0.value.identity.appID })
-        ambiguousApps.formIntersection(Set(byApp.keys).union(census.incompleteAppIDs))
+        ambiguousApps = ambiguousApps.filter { byApp[$0.key] != nil || census.incompleteAppIDs.contains($0.key) }
         var singletons: [WindowID: TimeInterval] = [:]
         for (appID, matches) in byApp {
             // Closing one of several candidates does not identify the remaining window.
-            if matches.count > 1 { ambiguousApps.insert(appID) }
-            guard matches.count == 1, !ambiguousApps.contains(appID), !census.incompleteAppIDs.contains(appID),
+            if matches.count > 1 { ambiguousApps[appID, default: []].formUnion(matches.map(\.key.processID)) }
+            guard matches.count == 1, ambiguousApps[appID] == nil, !census.incompleteAppIDs.contains(appID),
                   let match = matches.first, match.value.identity.documentID == nil else { continue }
             singletons[match.key] = singletonWindows[match.key] ?? now
         }
         singletonWindows = singletons
         // Apps can publish their first window before completing restoration of its siblings.
-        let settled = Set(singletons.compactMap { now - $0.value >= 1.5 ? $0.key : nil })
-        rebinder.reconcile(saved, windows: census.windows, incompleteAppIDs: census.incompleteAppIDs,
-                           settledAppOnly: settled, excludedAutomaticWindows: excludedAutomaticWindows)
+        return Set(singletons.compactMap { now - $0.value >= 1.5 ? $0.key : nil })
     }
 
     func invalidateCensus() { singletonWindows.removeAll() }

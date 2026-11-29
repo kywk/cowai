@@ -128,7 +128,7 @@ enum WindowOperations {
         return app
     }
 
-    private static func frame(position: CFTypeRef, dimensions: CFTypeRef) -> CGRect? {
+    static func frame(position: CFTypeRef, dimensions: CFTypeRef) -> CGRect? {
         guard CFGetTypeID(position) == AXValueGetTypeID(), let size = size(from: dimensions) else { return nil }
         var point = CGPoint.zero
         guard AXValueGetValue(position as! AXValue, .cgPoint, &point), point.x.isFinite, point.y.isFinite else { return nil }

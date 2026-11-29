@@ -6,6 +6,7 @@ import CowaiRecovery
 
 struct RecoveryCensus {
     var windows: [WindowID: ObservedRecoveryWindow] = [:]
+    var positions: [WindowID: CGPoint] = [:]
     var incompleteAppIDs: Set<String> = []
     var expiredWindows: [WindowID] = []
 }
@@ -14,6 +15,7 @@ extension VisibleWindows {
     func recoveryCensus(for bundleIDs: Set<String>, useWindowNumbers: Bool) -> RecoveryCensus {
         var census = RecoveryCensus()
         guard !bundleIDs.isEmpty else { return census }
+        let primaryTop = NSScreen.screens.first?.frame.maxY
         for app in NSWorkspace.shared.runningApplications {
             guard let appID = app.bundleIdentifier, bundleIDs.contains(appID),
                   app.processIdentifier != getpid(), !app.isTerminated, app.activationPolicy == .regular else { continue }
@@ -32,9 +34,12 @@ extension VisibleWindows {
                 }
                 guard handles.insert(handle).inserted else { continue }
                 do {
-                    if let metadata = try WindowOperations.recoveryMetadata(of: element, appID: appID) {
+                    if let observation = try WindowOperations.recoveryObservation(of: element, appID: appID) {
                         let id = recoveryID(for: handle, in: app, useWindowNumbers: useWindowNumbers)
-                        census.windows[id] = metadata
+                        census.windows[id] = observation.metadata
+                        if let frame = observation.frame, let primaryTop {
+                            census.positions[id] = CGPoint(x: frame.minX, y: primaryTop - frame.maxY)
+                        }
                     }
                 } catch {
                     complete = false
@@ -51,15 +56,17 @@ extension VisibleWindows {
 
     func recoveryMetadata(for window: LiveWindow) -> ObservedRecoveryWindow? {
         guard let appID = NSRunningApplication(processIdentifier: window.id.processID)?.bundleIdentifier else { return nil }
-        return try? WindowOperations.recoveryMetadata(of: window.handle.element, appID: appID)
+        return try? WindowOperations.recoveryObservation(of: window.handle.element, appID: appID)?.metadata
     }
 }
 
 private extension WindowOperations {
     enum MetadataError: Error { case unreadable }
 
-    static func recoveryMetadata(of window: AXUIElement, appID: String) throws -> ObservedRecoveryWindow? {
-        let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXDocumentAttribute, kAXTitleAttribute]
+    static func recoveryObservation(of window: AXUIElement, appID: String)
+        throws -> (metadata: ObservedRecoveryWindow, frame: CGRect?)? {
+        let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXDocumentAttribute, kAXTitleAttribute,
+                          kAXPositionAttribute, kAXSizeAttribute]
         var result: CFArray?
         AXUIElementSetMessagingTimeout(window, 0.15)
         guard AXUIElementCopyMultipleAttributeValues(window, attributes as CFArray, [], &result) == .success,
@@ -71,7 +78,8 @@ private extension WindowOperations {
         try checkMetadataError(values[2])
         let document = documentID(from: values[2])
         let title = values[3] as? String
-        return ObservedRecoveryWindow(identity: .init(appID: appID, documentID: document), title: title)
+        let metadata = ObservedRecoveryWindow(identity: .init(appID: appID, documentID: document), title: title)
+        return (metadata, frame(position: values[4], dimensions: values[5]))
     }
 
     static func checkMetadataError(_ value: AnyObject) throws {
