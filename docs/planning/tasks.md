@@ -51,3 +51,15 @@ Wave 1 已認領：T7 由 t1q（task/group-entry）負責，T8 由 t1r（task/gr
 Wave 2 自 `acc0ac5` 分工：T9 由 t1t（task/group-focus）檢查未完成切換後的明確焦點；A7 刪除入口由 t1v（task/group-delete）補齊，涵蓋成員保留、快捷鍵及重啟資料。T11 由 PM 負責最終合併、測試及證據彙整。
 
 交付狀態：T7 已交付基線及阻塞紀錄，雙產品對照待實機。T8、T9 和 A7 刪除入口已整合並通過回播；Finder 實機待驗。T10 已修復漏採樣並通過兩種回播；實體拔插待驗。T11 完成套件、建置與簽章驗證，實機缺口及接手條件見[整合驗收](../tracking/integration.md)。
+
+## 視窗行為與效能審查後續
+
+整合分支 `feature/window-review` 自 develop `bfb6858` 分出。Herdr worker 使用 GPT-6.2-sol、max，各自持有獨立 worktree。PM 負責實機桌面與最終整合。
+
+| Wave | Herdr | 分工 |
+|---|---|---|
+| 1 | t1z · frames | R6 接回顯示器後核對實際窗框，處理部分寫入及尺寸限制。 |
+| 1 | t1y · switching | 移除依成員數累加的固定等待，保留切換期間的焦點與取消檢查。 |
+| 1 | t1x · census | 選單使用最近一次盤點，依復原狀態調整閒置掃描頻率。 |
+| 1 | t1w · naming | 命名視窗關閉後確認輸入焦點能安全交回原文件。 |
+| 2 | identity | 在整合後的切組與復原路徑共用同程序觀測，回收不再使用的焦點紀錄。 |
