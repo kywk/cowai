@@ -50,16 +50,23 @@ extension CowaiCoordinator {
     }
 
     func installRecoveredLayouts(in scene: DesktopScene) {
+        let displays = scene.spaces.displays.compactMap { display -> (RecoveryLocation, LayoutLocation, CGRect)? in
+            guard let site = scene.recoveryLocation(on: display), let live = scene.location(on: display) else { return nil }
+            return (site, live, display.visibleFrame)
+        }
+        installRecoveredLayouts(in: displays)
+    }
+
+    func installRecoveredLayouts(in displays: [(RecoveryLocation, LayoutLocation, CGRect)]) {
         guard let saved = recovery.saved else { return }
         let bindings = recovery.rebinder.bindings
         let bound = Set(bindings.values)
-        for display in scene.spaces.displays {
-            guard let site = scene.recoveryLocation(on: display), let live = scene.location(on: display) else { continue }
+        for (site, live, workArea) in displays {
             for group in saved.groups {
                 let groupID = GroupID(group.id)
                 guard let tree = recovery.layout(.init(group: groupID, location: site))?.splitTree else { continue }
                 if let existing = model.groups[groupID]?.layouts[live],
-                   GroupLayoutGeometry.placements(existing, in: display.visibleFrame).contains(where: { !bound.contains($0.0) }) {
+                   GroupLayoutGeometry.placements(existing, in: workArea).contains(where: { !bound.contains($0.0) }) {
                     // Keep local panes assigned to windows without a durable app identifier.
                     continue
                 }
@@ -72,39 +79,58 @@ extension CowaiCoordinator {
     }
 
     func restoreRecoveryFrames(in scene: DesktopScene) {
-        guard let saved = recovery.saved else { return }
         let displays = scene.spaces.displays
         let connected = Set(displays.compactMap { $0.uuid?.uuidString })
-        let active = Dictionary(uniqueKeysWithValues: displays.compactMap { display in
-            scene.recoveryLocation(on: display).map { ($0.displayID, $0) }
+        let identified = displays.compactMap { display -> (site: RecoveryLocation, workArea: CGRect)? in
+            scene.recoveryLocation(on: display).map { ($0, display.visibleFrame) }
+        }
+        let active = Dictionary(uniqueKeysWithValues: identified.map { ($0.site.displayID, $0.site) })
+        let visibleFrames = Dictionary(uniqueKeysWithValues: identified.map { ($0.site.displayID, $0.workArea) })
+        let primaryID = displays.first { $0.id == CGMainDisplayID() }?.uuid?.uuidString
+        let topology = RecoveryTopology(visibleFrames: visibleFrames, primaryDisplayID: primaryID)
+        restoreRecoveryFrames(connected: connected, active: active, topology: topology,
+                              canPlace: canApplyRecoveryFrames && !WindowOperations.frontmostHasDialog(),
+                              locationOf: { id in
+            windows.resolve(id, in: scene).flatMap { scene.recoveryLocation(on: $0.display) }
+        }, place: { placement, id, source, destination in
+            applyRecoveryPlacement(placement, to: id, from: source, to: destination,
+                                   workArea: visibleFrames[placement.displayID])
         })
-        for (member, home) in recovery.observedHomes where !connected.contains(home.placement.layout.location.displayID) {
+    }
+
+    func restoreRecoveryFrames(connected: Set<String>, active: [String: RecoveryLocation], topology: RecoveryTopology,
+                               canPlace: Bool, locationOf: (WindowID) -> RecoveryLocation?,
+                               place: (RecoveryPlacement, WindowID, RecoveryLocation?, RecoveryLocation) -> Bool) {
+        guard let saved = recovery.saved else { return }
+        let bindings = recovery.rebinder.bindings
+        for (member, home) in recovery.observedHomes where bindings[member] == home.windowID &&
+            !connected.contains(home.placement.layout.location.displayID) {
             if recovery.displaced[member] == nil {
                 recovery.displaced[member] = .init(home: home, fallback: nil)
             }
         }
-        let visibleFrames = Dictionary(uniqueKeysWithValues: displays.compactMap { display in
-            scene.recoveryLocation(on: display).map { ($0.displayID, display.visibleFrame) }
-        })
-        let primaryID = displays.first { $0.id == CGMainDisplayID() }?.uuid?.uuidString
-        let topology = RecoveryTopology(visibleFrames: visibleFrames, primaryDisplayID: primaryID)
-        let canPlace = canApplyRecoveryFrames && !WindowOperations.frontmostHasDialog()
         var observedHomes: [UUID: CoordinatorRecovery.Home] = [:]
 
         for group in saved.groups {
             let groupID = GroupID(group.id)
             let layouts = recovery.layouts(for: groupID).filter { active[$0.0.displayID] == $0.0 }
             for member in group.members {
-                guard let id = recovery.rebinder.bindings[member.id] else { continue }
-                let source = windows.resolve(id, in: scene).flatMap { scene.recoveryLocation(on: $0.display) }
+                guard let id = bindings[member.id] else { continue }
+                let source = locationOf(id)
                 if let displaced = recovery.displaced[member.id] {
                     if canPlace, restoreDisplaced(displaced, windowID: id, source: source,
-                                                  connected: connected, active: active, topology: topology) {
+                                                  connected: connected, active: active, topology: topology, place: place) {
                         observedHomes[member.id] = .init(placement: displaced.home.placement, windowID: id)
                     }
                     continue
                 }
-                guard let source else { continue }
+                guard let source else {
+                    // The window can drop out of the visible scene before its display disconnects.
+                    if let home = recovery.observedHomes[member.id], home.windowID == id {
+                        observedHomes[member.id] = home
+                    }
+                    continue
+                }
                 let matches = layouts.filter { site, layout in
                     site.sharesDesktop(with: source) && layout.placements.contains { $0.memberID == member.id }
                 }
@@ -115,7 +141,7 @@ extension CowaiCoordinator {
                 if source == site { observedHomes[member.id] = home }
                 guard canPlace, recovery.restored[key] != id,
                       let proposal = topology.placements(for: layout).first(where: { $0.memberID == member.id }),
-                      applyRecoveryPlacement(proposal, to: id, from: source, to: site, workArea: visibleFrames[site.displayID])
+                      place(proposal, id, source, site)
                 else { continue }
                 recovery.restored[key] = id
                 observedHomes[member.id] = home
@@ -126,27 +152,27 @@ extension CowaiCoordinator {
 
     private func restoreDisplaced(_ displaced: CoordinatorRecovery.Displaced, windowID: WindowID, source: RecoveryLocation?,
                                   connected: Set<String>, active: [String: RecoveryLocation],
-                                  topology: RecoveryTopology) -> Bool {
+                                  topology: RecoveryTopology,
+                                  place: (RecoveryPlacement, WindowID, RecoveryLocation?, RecoveryLocation) -> Bool) -> Bool {
         let key = displaced.home.placement
         let origin = key.layout.location
         let member = key.memberID
         guard let layout = recovery.layout(key.layout),
               let proposal = topology.placements(for: layout).first(where: { $0.memberID == member }),
               let destination = active[proposal.displayID] else { return false }
-        let area = topology.visibleFrames[proposal.displayID]
         let sameWindow = displaced.home.windowID == windowID
         if connected.contains(origin.displayID) {
             guard !proposal.isFallback, destination == origin,
                   source?.sharesDesktop(with: origin) == true ||
                     displaced.fallback.map({ $0 == source }) == true || (displaced.fallback == nil && sameWindow),
-                  applyRecoveryPlacement(proposal, to: windowID, from: source, to: origin, workArea: area) else { return false }
+                  place(proposal, windowID, source, origin) else { return false }
             recovery.displaced.removeValue(forKey: member)
             recovery.restored[key] = windowID
             return true
         }
         guard proposal.isFallback, sameWindow,
               displaced.fallback.map({ !connected.contains($0.displayID) }) ?? true,
-              applyRecoveryPlacement(proposal, to: windowID, from: source, to: destination, workArea: area) else { return false }
+              place(proposal, windowID, source, destination) else { return false }
         recovery.displaced[member]?.fallback = destination
         return false
     }
