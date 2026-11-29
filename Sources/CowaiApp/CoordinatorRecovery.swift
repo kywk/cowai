@@ -127,6 +127,22 @@ final class CoordinatorRecovery {
         }
     }
 
+    func deleteGroups(_ groupIDs: Set<String>) {
+        guard !groupIDs.isEmpty else { return }
+        sessionLayouts = sessionLayouts.filter { !groupIDs.contains($0.key.group.rawValue) }
+        guard let saved else { return }
+
+        let removed = saved.groups.filter { groupIDs.contains($0.id) }
+        guard !removed.isEmpty else { return }
+        let memberIDs = Set(removed.flatMap(\.members).map(\.id))
+        excludedAutomaticWindows.formUnion(memberIDs.compactMap { rebinder.bindings[$0] })
+        rebinder.forgetMembers(memberIDs)
+        for memberID in memberIDs { forgetPlacement(of: memberID) }
+
+        let remaining = saved.groups.filter { !groupIDs.contains($0.id) }
+        if let state = try? RecoveryState(groups: remaining) { update(state) }
+    }
+
     func reconcile(_ census: RecoveryCensus, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard let saved else { return }
         let byApp = Dictionary(grouping: census.windows, by: { $0.value.identity.appID })

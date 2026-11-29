@@ -37,6 +37,11 @@ public struct WindowRebinder<LiveID: Hashable & Sendable>: Equatable, Sendable {
 
     public init() {}
 
+    public mutating func forgetMembers(_ memberIDs: Set<UUID>) {
+        for id in memberIDs { bindings.removeValue(forKey: id) }
+        unresolved.removeAll { memberIDs.contains($0.member.id) }
+    }
+
     /// Reconcile against the complete live window census, including windows on other desktops.
     public mutating func reconcile(_ state: RecoveryState, windows: [LiveID: ObservedRecoveryWindow],
                                    incompleteAppIDs: Set<String> = [], settledAppOnly: Set<LiveID> = [],

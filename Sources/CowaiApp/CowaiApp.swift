@@ -60,6 +60,7 @@ private final class CowaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         GroupMenu.populate(menu, groups: Array(app.model.groups.values), active: app.model.activeGroupID,
                            windowGroup: group, windowAvailable: focused != nil, canSwitch: app.isTrusted,
                            create: { app.create($0) }, rename: { app.rename($0, to: $1) },
+                           delete: { app.delete($0) },
                            assign: { if let focused { app.assign(focused.id, to: $0) } },
                            remove: { if let focused { app.remove(focused.id) } },
                            select: { app.select($0, from: handle) }) { group, actions in

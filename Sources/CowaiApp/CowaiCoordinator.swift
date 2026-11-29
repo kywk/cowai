@@ -56,6 +56,7 @@ final class CowaiCoordinator {
         self.store = store
         recovery = CoordinatorRecovery(store: recoveryStore ?? CoordinatorRecovery.defaultStore)
         state = store.load()
+        recovery.deleteGroups(state.deletedGroupIDs ?? [])
         for group in recovery.saved?.groups ?? [] where !state.groups.contains(where: { $0.id == group.id }) {
             state.groups.append(AppState.Group(id: group.id, name: group.name, shortcut: nil))
         }
@@ -188,6 +189,23 @@ final class CowaiCoordinator {
         state.groups[index].name = name
         store.save(state)
         recordRecoveryGroups()
+    }
+
+    func delete(_ id: GroupID) {
+        guard let group = model.groups[id] else { return }
+        state.groups.removeAll { $0.id == id.rawValue }
+        state.deletedGroupIDs = (state.deletedGroupIDs ?? []).union([id.rawValue])
+        store.save(state)
+
+        recovery.excludedAutomaticWindows.formUnion(group.members)
+        recovery.deleteGroups([id.rawValue])
+        model.deleteGroup(id)
+        if let executingID, model.pendingSwitch?.id != executingID { stopExecution() }
+        if let unsettledFocus, let window = windows.registeredID(for: unsettledFocus), group.members.contains(window) {
+            self.unsettledFocus = nil
+        }
+        feedback = nil
+        refreshGroupKeys()
     }
 
     private func updateCurrentGroupName() {
