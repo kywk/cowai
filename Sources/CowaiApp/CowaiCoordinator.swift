@@ -11,7 +11,13 @@ final class CowaiCoordinator {
     private let store: AppStateStore
     let recovery: CoordinatorRecovery
     private(set) var state: AppState
-    var model = GroupSwitchModel()
+    var model = GroupSwitchModel() {
+        didSet { updateCurrentGroupName() }
+    }
+    private(set) var currentGroupName: String?
+    var onCurrentGroupNameChange: ((String?) -> Void)?
+    // The status item follows the last switch that confirmed focus on its target.
+    private var confirmedGroupID: GroupID?
     let windows = VisibleWindows()
     var feedback: String?
     private(set) var spaceStatus: SpaceSnapshot.Status = .publicOnly
@@ -182,6 +188,15 @@ final class CowaiCoordinator {
         state.groups[index].name = name
         store.save(state)
         recordRecoveryGroups()
+    }
+
+    private func updateCurrentGroupName() {
+        let group = confirmedGroupID.flatMap { model.groups[$0] }
+        confirmedGroupID = group?.id
+        let name = group?.name
+        guard name != currentGroupName else { return }
+        currentGroupName = name
+        onCurrentGroupNameChange?(name)
     }
 
     func setShortcut(_ slot: Int?, for id: GroupID) {
@@ -399,7 +414,7 @@ final class CowaiCoordinator {
         var partial = false
         defer {
             if executingID == plan.id {
-                model.handle(.completed(plan.id, focusedWindow: nil), at: Self.now)
+                completeSwitch(plan.id, focusedWindow: nil, at: Self.now)
                 executingID = nil
                 executor = nil
                 initiatingFocus = nil
@@ -448,7 +463,7 @@ final class CowaiCoordinator {
         for _ in 0..<12 {
             guard await Self.nextEvent(milliseconds: 25), current() else { return }
             if focus.currentFocusedWindow() == target.handle {
-                model.handle(.completed(plan.id, focusedWindow: target.id), at: Self.now)
+                completeSwitch(plan.id, focusedWindow: target.id, at: Self.now)
                 recordRecoveryFocus(target.id, in: plan.groupID)
                 observedFocus[target.handle] = Self.now
                 lastReplayedSpace = target.location?.spaceID
@@ -457,6 +472,14 @@ final class CowaiCoordinator {
             }
         }
         feedback = "無法確認輸入焦點已回到目標視窗"
+    }
+
+    func completeSwitch(_ id: SwitchID, focusedWindow: WindowID?, at now: UInt64) {
+        let plan = model.isCurrent(id, at: now) ? model.pendingSwitch : nil
+        model.handle(.completed(id, focusedWindow: focusedWindow), at: now)
+        guard let plan, plan.focusTarget == focusedWindow else { return }
+        confirmedGroupID = plan.groupID
+        updateCurrentGroupName()
     }
 
     private static var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }
