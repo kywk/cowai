@@ -37,7 +37,7 @@ jobs:
           scripts/build-app.sh
           mkdir dist
           binary=.build/cowai.app/Contents/MacOS/cowai
-          lipo -verify_arch arm64 "$binary"
+          lipo "$binary" -verify_arch arm64
           archive=dist/cowai-macOS-arm64.zip
           ditto -c -k --keepParent .build/cowai.app "$archive"
           ditto -x -k "$archive" "$RUNNER_TEMP/archive-check"
