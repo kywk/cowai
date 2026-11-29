@@ -41,3 +41,9 @@ Tools/Acceptance/prepare.sh .build/cowai.app
 cowai 常駐 macOS 選單列，從圖示選單的「結束 cowai」可退出。重啟後，cowai 會依文件識別重新綁定視窗；遇到多個可能的視窗，可在「重新綁定視窗」中手動指定。只有取得穩定桌面 UUID 的配置能跨程序復原。[整合驗收結果](docs/tracking/integration.md)
 
 正式版使用 bundle ID `local.cowai.WindowManager`，群組設定鍵為 `cowai.AppState`，視窗配置儲存在 `~/Library/Application Support/local.cowai.WindowManager/recovery.json`。
+
+## GitHub CI/CD
+
+分支 push、目標為 main 或 develop 的 PR，以及手動執行都會在 macOS runner 執行 Swift 測試、建置 Apple Silicon release app，並解壓核對簽章。成功後可從 Actions 的 `cowai-macOS-arm64` artifact 下載 ZIP 與 SHA256SUMS。
+
+推送 `vX.Y.Z` 標籤會使用該版本號打包，並將同一次測試通過的 ZIP 與 SHA-256 校驗檔交付至 GitHub Release 草稿。維護者確認資產後可在 Releases 發布。套件沿用 ad hoc 簽署，未經 Apple 公證；雙 Safari 與實體螢幕拔插仍依實機驗收指南執行。

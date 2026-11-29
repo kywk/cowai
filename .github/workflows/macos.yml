@@ -1,0 +1,79 @@
+name: macOS CI and release
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show toolchain
+        run: swift --version && xcodebuild -version
+      - name: Run package tests
+        run: scripts/test.sh
+      - name: Build and verify app archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              echo "Expected a tag such as v1.2.3" >&2
+              exit 1
+            fi
+            export COWAI_VERSION="${BASH_REMATCH[1]}"
+          fi
+          scripts/build-app.sh
+          mkdir dist
+          binary=.build/cowai.app/Contents/MacOS/cowai
+          lipo -verify_arch arm64 "$binary"
+          archive=dist/cowai-macOS-arm64.zip
+          ditto -c -k --keepParent .build/cowai.app "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/archive-check"
+          codesign --verify --deep --strict "$RUNNER_TEMP/archive-check/cowai.app"
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cowai-macOS-arm64
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cowai-macOS-arm64
+          path: dist
+      - name: Deliver verified assets to a draft release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
+            [[ "$draft" == true ]] || { echo "Release already published" >&2; exit 1; }
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "cowai $RELEASE_TAG" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" cowai-macOS-arm64.zip SHA256SUMS --clobber
