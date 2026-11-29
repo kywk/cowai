@@ -10,6 +10,7 @@ import CowaiTiling
 final class CowaiCoordinator {
     private let store: AppStateStore
     let recovery: CoordinatorRecovery
+    let namingDialog = NamingDialog()
     private(set) var state: AppState
     var model = GroupSwitchModel() {
         didSet { updateCurrentGroupName() }
@@ -27,16 +28,19 @@ final class CowaiCoordinator {
     private var spaceObserver: SpaceObserver { state.experimentalSpaces ? experimentalSpaces : publicSpaces }
     private lazy var focus = FocusObserver(onEvent: { [weak self] in self?.receive($0) },
                                            onDiagnostic: { [weak self] in self?.receive($0) })
-    private var lastUserWindow: FocusWindow?
-    private var observedFocus: [FocusWindow: UInt64] = [:]
+    private var lastUserWindow: FocusWindow? {
+        didSet { if oldValue != lastUserWindow { unassignedFocusTime = nil } }
+    }
+    private var unassignedFocusTime: UInt64?
     private var unsettledFocus: FocusWindow?
     private var lastReplayedSpace: SpaceID?
     private var clickMonitor: Any?
-    private var terminationToken: NSObjectProtocol?
+    private var appLifecycleTokens: [NSObjectProtocol] = []
     private var executor: Task<Void, Never>?
     private var executingID: SwitchID?
     private var initiatingFocus: FocusWindow?
     private var expectedActivation: (pid: pid_t, expires: UInt64)?
+    private static let namingFocusOperationID = UInt64.max
 
     private(set) lazy var groupKeys = GroupHotKeys { [weak self] slot in
         guard let self, let group = self.state.groups.first(where: { $0.shortcut == slot }) else { return }
@@ -66,19 +70,7 @@ final class CowaiCoordinator {
         refreshAccess()
         refreshGroupKeys()
         registerTilingKeys()
-        let workspace = NSWorkspace.shared
-        terminationToken = workspace.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification,
-                                                                      object: workspace, queue: .main) { [weak self] note in
-            guard let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
-            else { return }
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.observedFocus = self.observedFocus.filter { $0.key.processIdentifier != pid }
-                let expired = self.windows.forget(processID: pid)
-                for id in expired { self.tiling.forgetWindow(id) }
-                self.recovery.excludedAutomaticWindows.subtract(expired)
-            }
-        }
+        observeApplicationLifecycle()
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
             MainActor.assumeIsolated {
                 // Global monitors receive events asynchronously. Use the click's original screen point.
@@ -86,26 +78,29 @@ final class CowaiCoordinator {
                 self?.confirmClickedWindow(at: point)
             }
         }
-        startRecovery()
+        recovery.startPolling { [weak self] in self?.refreshRecovery() }
     }
 
     func stop() {
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor); self.clickMonitor = nil }
-        stopRecovery()
+        recovery.stopPolling()
+        recovery.flush()
         stopExecution()
         tiling.stop()
         groupKeys.stop()
         focus.stop()
         spaceObserver.stop()
-        if let terminationToken { NSWorkspace.shared.notificationCenter.removeObserver(terminationToken) }
-        terminationToken = nil
+        for token in appLifecycleTokens { NSWorkspace.shared.notificationCenter.removeObserver(token) }
+        appLifecycleTokens.removeAll()
     }
 
     var isTrusted: Bool { FocusObserver.isAccessibilityTrusted() }
 
-    var canApplyRecoveryFrames: Bool {
+    private var windowOperationsAreIdle: Bool {
         executingID == nil && NSApp.modalWindow == nil && NSEvent.pressedMouseButtons == 0
     }
+
+    var canApplyRecoveryFrames: Bool { windowOperationsAreIdle }
 
     func requestAccess() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
@@ -116,6 +111,7 @@ final class CowaiCoordinator {
     func refreshAccess() {
         guard isTrusted else {
             focus.stop()
+            recovery.invalidateCensus()
             if dragMonitoring { tiling.stopDragMonitoring() }
             dragMonitoring = false
             return
@@ -123,6 +119,7 @@ final class CowaiCoordinator {
         if !focus.isRunning {
             try? focus.start()
             lastUserWindow = focus.currentFocusedWindow() ?? lastUserWindow
+            recovery.requestPoll()
         }
         retryDragMonitoring()
     }
@@ -149,6 +146,7 @@ final class CowaiCoordinator {
         unsettledFocus = nil
         invalidateWorkspace()
         observeSpaces()
+        recovery.requestPoll()
     }
 
     func scene() -> DesktopScene? {
@@ -168,6 +166,40 @@ final class CowaiCoordinator {
     func currentWindow() -> LiveWindow? {
         guard NSApp.modalWindow == nil, let handle = focusedHandle(), let scene = scene() else { return nil }
         return windows.verify(handle, in: scene)
+    }
+
+    func nameGroup(_ title: String, initial: String = "", save: (String) -> Void) {
+        guard NSApp.modalWindow == nil else { return }
+        namingDialog.run(
+            capture: verifiedDocumentBeforeNaming,
+            prompt: {
+                unsettledFocus = nil
+                cancelSwitch(as: .dialog)
+                return NamingDialog.askName(title, initial: initial)
+            },
+            save: save,
+            isSafeToRestore: { windowOperationsAreIdle && isTrusted },
+            frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+            resolve: { id -> FocusWindow? in
+                guard let scene = scene(), let window = windows.resolve(id, in: scene),
+                      !WindowOperations.hasDialog(in: id.processID, targetWindow: window.handle.element) else { return nil }
+                return window.handle
+            },
+            focus: { target in
+                // Keep the generated AX focus event from triggering a group switch.
+                focus.cancelExpectedFocus(operationID: Self.namingFocusOperationID)
+                focus.expectFocus(on: target, operationID: Self.namingFocusOperationID)
+                _ = WindowOperations.focus(target.element)
+            }
+        )
+    }
+
+    private func verifiedDocumentBeforeNaming() -> WindowID? {
+        guard let handle = focus.currentFocusedWindow(), let scene = scene(),
+              let document = windows.verify(handle, in: scene),
+              !WindowOperations.hasDialog(in: document.id.processID),
+              focus.currentFocusedWindow() == handle else { return nil }
+        return document.id
     }
 
     func create(_ name: String) {
@@ -197,6 +229,7 @@ final class CowaiCoordinator {
 
         recovery.excludedAutomaticWindows.formUnion(group.members)
         recovery.deleteGroups([id.rawValue])
+        for member in group.members { windows.clearObservedFocus(member) }
         model.deleteGroup(id)
         if let executingID, model.pendingSwitch?.id != executingID { stopExecution() }
         if let unsettledFocus, let window = windows.registeredID(for: unsettledFocus), group.members.contains(window) {
@@ -227,6 +260,7 @@ final class CowaiCoordinator {
         guard let scene = scene(), let window = windows.resolve(id, in: scene),
               (try? model.assign(id, to: group)) != nil else { feedback = "目前視窗無法確認"; return }
         feedback = nil
+        preserveUnassignedFocus { $0 == window.handle ? id : nil }
         recordRecoveryAssignment(window, to: group)
         _ = capture(group, near: window, in: scene)
     }
@@ -234,6 +268,7 @@ final class CowaiCoordinator {
     func remove(_ id: WindowID) {
         guard let scene = scene(), windows.resolve(id, in: scene) != nil else { feedback = "目前視窗無法確認"; return }
         model.remove(id)
+        windows.clearObservedFocus(id)
         feedback = nil
         recordRecoveryRemoval(id)
     }
@@ -242,11 +277,11 @@ final class CowaiCoordinator {
         cancelSwitch(as: .unresolved)
         guard NSApp.modalWindow == nil, let group = model.groups[groupID], let scene = scene(),
               !WindowOperations.frontmostHasDialog() else { return }
-        let context = handle.flatMap { windows.verify($0, in: scene) }
         // Separate Spaces use the desktop on the initiating window's screen. With shared
         // Spaces, the same native ID admits eligible companions on every matching screen.
         let scope: SwitchScope
         if scene.spaces.status == .identified {
+            let context = handle.flatMap { windows.verify($0, in: scene) }
             let pointer = NSEvent.mouseLocation
             let display = context?.display ?? scene.spaces.displays.first { $0.frame.contains(pointer) }
             guard let display, let location = scene.location(on: display) else {
@@ -281,12 +316,39 @@ final class CowaiCoordinator {
             case .activeSpaceChanged, .displayConfigurationChanged:
                 self.invalidateWorkspace()
             case .settled:
-                self.refreshRecovery()
+                self.recovery.refreshAfterDesktopSettles()
                 let pending = self.unsettledFocus
                 self.unsettledFocus = nil
                 if let pending { self.userFocused(pending) }
             }
         }
+    }
+
+    private func observeApplicationLifecycle() {
+        let workspace = NSWorkspace.shared
+        appLifecycleTokens = [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification]
+            .map { name in
+                workspace.notificationCenter.addObserver(forName: name, object: workspace, queue: .main) { [weak self] note in
+                    guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if name == NSWorkspace.didTerminateApplicationNotification {
+                            self.applicationTerminated(app)
+                        } else if let appID = app.bundleIdentifier {
+                            self.recovery.requestPoll(for: appID)
+                        }
+                    }
+                }
+            }
+    }
+
+    private func applicationTerminated(_ app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        if lastUserWindow?.processIdentifier == pid { lastUserWindow = nil }
+        let expired = windows.forget(processID: pid)
+        for id in expired { tiling.forgetWindow(id) }
+        recovery.excludedAutomaticWindows.subtract(expired)
+        if let appID = app.bundleIdentifier { recovery.applicationTerminated(pid, appID: appID) }
     }
 
     private func refreshGroupKeys() { groupKeys.update(Set(state.groups.compactMap(\.shortcut))) }
@@ -307,15 +369,36 @@ final class CowaiCoordinator {
                Self.now < expectedActivation.expires { return }
             if let initiatingFocus, app.processIdentifier == initiatingFocus.processIdentifier,
                focus.currentFocusedWindow() == initiatingFocus { return }
+            if let appID = app.bundleIdentifier,
+               recovery.rebinder.unresolved.contains(where: { $0.member.identity.appID == appID }) {
+                recovery.requestPoll(for: appID)
+            }
             unsettledFocus = nil
             cancelSwitch(as: .applicationActivated)
         case .windowFocused(let window):
-            lastUserWindow = window
-            observedFocus[window] = Self.now
+            recordUserFocus(window, registeredID: windows.registeredID(for: window), at: Self.now)
             userFocused(window)
         case .expectedWindowFocused:
             break
         }
+    }
+
+    func recordUserFocus(_ handle: FocusWindow, registeredID: WindowID?, at time: UInt64) {
+        lastUserWindow = handle
+        guard let id = registeredID, model.group(containing: id) != nil else {
+            unassignedFocusTime = time
+            return
+        }
+        unassignedFocusTime = nil
+        windows.recordObservedFocus(id, at: time)
+    }
+
+    /// Carry the current focus into a newly assigned window's history.
+    func preserveUnassignedFocus(identifying resolve: (FocusWindow) -> WindowID?) {
+        guard let time = unassignedFocusTime, let handle = lastUserWindow,
+              let id = resolve(handle), model.group(containing: id) != nil else { return }
+        windows.recordObservedFocus(id, at: time)
+        unassignedFocusTime = nil
     }
 
     private func receive(_ diagnostic: FocusDiagnostic) {
@@ -344,8 +427,7 @@ final class CowaiCoordinator {
                                                &element) == .success, let element else { return }
         let top = WindowOperations.attribute(kAXWindowAttribute, of: element)
         guard CFEqual(element, handle.element) || top.map({ CFEqual($0, handle.element) }) == true else { return }
-        lastUserWindow = handle
-        observedFocus[handle] = Self.now
+        recordUserFocus(handle, registeredID: window.id, at: Self.now)
         userFocused(handle)
     }
 
@@ -393,18 +475,22 @@ final class CowaiCoordinator {
     @discardableResult
     private func updateWorkspace(in scope: SwitchScope, for group: WindowGroup, scene: DesktopScene,
                                  including target: LiveWindow? = nil) -> WindowID? {
-        var observations: [WindowID: WindowObservation] = [:]
-        var recent: (id: WindowID, time: UInt64)?
-        for id in group.members {
-            let window = id == target?.id ? target : windows.resolve(id, in: scene)
-            guard let window, scope.includes(window) else { continue }
-            observations[id] = WindowObservation(spaceID: scope.id, displayID: window.location?.displayID)
-            if let time = observedFocus[window.handle], recent.map({ time > $0.time }) ?? true {
-                recent = (id, time)
-            }
+        let members: [LiveWindow]
+        switch scope {
+        case .visibleOperation:
+            members = windows.observePublicMembers(group.members, in: scene)
+        case .native:
+            members = group.members.compactMap { id in id == target?.id ? target : windows.resolve(id, in: scene) }
         }
+        var observations: [WindowID: WindowObservation] = [:]
+        var eligible: [WindowID] = []
+        for window in members where scope.includes(window) {
+            observations[window.id] = WindowObservation(spaceID: scope.id, displayID: window.location?.displayID)
+            eligible.append(window.id)
+        }
+        let recent = windows.mostRecentlyFocused(in: eligible)
         model.handle(.workspaceChanged(WorkspaceSnapshot(activeSpaceID: scope.id, windows: observations)), at: Self.now)
-        return recent?.id
+        return recent
     }
 
     private func execute(_ plan: SwitchPlan, in scope: SwitchScope, scene: DesktopScene, initialFocus: FocusWindow?) {
@@ -434,7 +520,7 @@ final class CowaiCoordinator {
                 completeSwitch(plan.id, focusedWindow: confirmedTarget?.id, at: now)
                 if let target = confirmedTarget {
                     recordRecoveryFocus(target.id, in: plan.groupID)
-                    observedFocus[target.handle] = now
+                    windows.recordObservedFocus(target.id, at: now)
                     lastReplayedSpace = target.location?.spaceID
                     feedback = partial ? "部分視窗無法完全套用配置" : nil
                 } else {
@@ -449,51 +535,54 @@ final class CowaiCoordinator {
         }
 
         func current() -> Bool {
-            guard !Task.isCancelled, model.isCurrent(plan.id, at: Self.now),
+            guard model.isCurrent(plan.id, at: Self.now),
                   !WindowOperations.frontmostHasDialog() else { return false }
             return focus.currentFocusedWindow().map { allowedFocus.contains($0) } ?? true
         }
 
-        for (id, display, frame) in placements {
-            guard await Self.nextEvent(), current() else { return }
+        func arrange(_ placement: (WindowID, DisplayID, CGRect)) {
+            let (id, display, frame) = placement
             let op = SwitchOperation.arrange(id, on: display)
             guard model.canPerform(op, for: plan.id, at: Self.now), let scene = scene(),
                   let window = windows.resolve(id, in: scene), scope.includes(window),
-                  window.location?.displayID == display else { partial = true; continue }
+                  window.location?.displayID == display else { partial = true; return }
             if !window.frame.matches(frame, tolerance: 1) {
                 let actual = place(window, in: frame, scene: scene)
                 if actual?.matches(frame, tolerance: 1) != true { partial = true }
             }
         }
 
-        for id in plan.windowsToRaise where id != plan.focusTarget {
-            guard await Self.nextEvent(), current() else { return }
+        func raise(_ id: WindowID) {
             guard model.canPerform(.raise(id), for: plan.id, at: Self.now), let scene = scene(),
-                  let window = windows.resolve(id, in: scene), scope.includes(window) else { partial = true; continue }
+                  let window = windows.resolve(id, in: scene), scope.includes(window) else { partial = true; return }
             if allowedFocus.insert(window.handle).inserted { focus.expectFocus(on: window.handle, operationID: plan.id.sequence) }
             if !WindowOperations.raise(window.handle.element) { partial = true }
         }
 
-        guard await Self.nextEvent(), current(), let scene = scene(),
-              model.canPerform(.focus(plan.focusTarget), for: plan.id, at: Self.now),
-              let target = windows.resolve(plan.focusTarget, in: scene), scope.includes(target) else { return }
-        if focus.currentFocusedWindow() != target.handle {
-            allowedFocus.insert(target.handle)
-            focus.expectFocus(on: target.handle, operationID: plan.id.sequence)
-            expectedActivation = (target.id.processID, Self.now + 300)
-            _ = WindowOperations.focus(target.handle.element)
+        func requestFocus() -> LiveWindow? {
+            guard let scene = scene(), model.canPerform(.focus(plan.focusTarget), for: plan.id, at: Self.now),
+                  let target = windows.resolve(plan.focusTarget, in: scene), scope.includes(target) else { return nil }
+            if focus.currentFocusedWindow() != target.handle {
+                allowedFocus.insert(target.handle)
+                focus.expectFocus(on: target.handle, operationID: plan.id.sequence)
+                expectedActivation = (target.id.processID, Self.now + 300)
+                _ = WindowOperations.focus(target.handle.element)
+            }
+            return target
         }
 
-        // Activation is asynchronous. Read back the real focused window without guessing
-        // from the application event or attempting to steal focus again.
-        for _ in 0..<12 {
-            guard await Self.nextEvent(milliseconds: 25), current() else { return }
-            if focus.currentFocusedWindow() == target.handle {
-                focusedTarget = target
-                return
-            }
+        let outcome = await SwitchExecutor.run(
+            plan, placements: placements, isCurrent: current, arrange: arrange, raise: raise,
+            requestFocus: requestFocus, verifyFocus: { focus.currentFocusedWindow() == $0.handle }
+        )
+        switch outcome {
+        case .focused(let target):
+            focusedTarget = target
+        case .focusUnverified:
+            feedback = "無法確認輸入焦點已回到目標視窗"
+        case .interrupted:
+            break
         }
-        feedback = "無法確認輸入焦點已回到目標視窗"
     }
 
     func completeSwitch(_ id: SwitchID, focusedWindow: WindowID?, at now: UInt64) {
@@ -501,13 +590,6 @@ final class CowaiCoordinator {
     }
 
     private static var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }
-
-    private static func nextEvent(milliseconds: UInt64 = 12) async -> Bool {
-        do {
-            try await Task.sleep(nanoseconds: milliseconds * 1_000_000)
-            return true
-        } catch { return false }
-    }
 
     func cancelSwitch(as observation: FocusObservation) {
         model.handle(.focus(observation, origin: .user), at: Self.now)
@@ -518,6 +600,7 @@ final class CowaiCoordinator {
     private func invalidateWorkspace() {
         cancelSwitch(as: .unresolved)
         tiling.cancelDrag()
+        recovery.invalidateCensus()
     }
 
     private func clearWorkspace() {

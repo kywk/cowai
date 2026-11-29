@@ -1,5 +1,17 @@
 # 整合驗收
 
+## 2026-11-29 視窗審查修正
+
+| 項目 | 結果 |
+|---|---|
+| Wave 1 整合 | PASS。整合點 `bc792ce` 的復原與狀態列名稱 12/12。 |
+| 最終整合 | PASS。整合點 `1bbe932` 完整套件 58/58，release 建置、嚴格簽章檢查及隔離 driver 準備均成功。 |
+| Finder A1／A2／A3 | NOT_RUN。執行 `cowai-acceptance --finder-host --groups-only`，run `3AC37EF1`、macOS 27.2.1、AX=true、postEvents=true。桌面鎖定，建立 fixture 前退出 2，cleanup PASS。 |
+| A7 改名後接續輸入 | 命名交還焦點定向測試 PASS。兩個 Safari 文件實機 NOT_RUN，待解鎖桌面。 |
+| A6a 雙組接回窗框 | 部分寫入及拔插回播 PASS。實體拔插 NOT_RUN，此機只偵測到內建 Retina 顯示器。 |
+
+[逐項證據與重跑指令](devlog/2026-11-29-window-review.md) · [實機讀值與操作](../guides/acceptance.md)
+
 ## 2026-11-29 群組回饋與復原
 
 由本機 develop `9adf973` 開始。Wave 1 整合點 `acc0ac5` 的名稱回饋與雙組拔插回播共 6 項通過。Wave 2 整合點 `c43413d` 合併刪除群組與焦點確認；最後以同一版本執行完整驗證。

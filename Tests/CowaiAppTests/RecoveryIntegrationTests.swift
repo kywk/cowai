@@ -129,10 +129,11 @@ struct RecoveryIntegrationTests {
             let topology = RecoveryTopology(visibleFrames: areas, primaryDisplayID: builtIn.displayID)
             coordinator.restoreRecoveryFrames(connected: Set(active.keys), active: active, topology: topology,
                                               canPlace: true, locationOf: { display(containing: $0, in: displays)?.site },
-                                              place: { placement, id, _, _ in
-                guard !unavailable.contains(id) else { return false }
+                                              place: { placement, id, _, destination, allowWrite in
+                guard allowWrite, !unavailable.contains(id) else { return nil }
                 frames[id] = placement.frame
-                return true
+                let actual = RecoveryWindowFrame(location: destination, frame: placement.frame, minimumSize: .zero)
+                return RecoveryFrameResult(actual: actual, attemptedWrite: true)
             })
             coordinator.installRecoveredLayouts(in: displays)
         }
@@ -184,7 +185,142 @@ struct RecoveryIntegrationTests {
         #expect(try store.load()?.groups.map(\.layouts) == [a.layouts, b.layouts])
     }
 
-    @Test func appOnlyRecoveryWaitsForASettledSingletonAndKeepsAmbiguityExplicit() throws {
+    @Test func partialResizeRetriesAcrossTopologyChanges() throws {
+        let store = temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
+        let desktop = UUID()
+        let builtIn = RecoveryLocation.desktop(space: desktop, display: UUID())
+        let external = RecoveryLocation.desktop(space: desktop, display: UUID())
+        let externalArea = CGRect(x: 800, y: 24, width: 1600, height: 1200)
+        let original = CGRect(x: 1600, y: 224, width: 800, height: 600)
+        let member = SavedMember(identity: .init(appID: "example.editor", documentID: "file:///work"))
+        let layout = SavedLayout(location: external.placementLocation, visibleFrame: externalArea,
+                                 placements: [.init(memberID: member.id, frame: original)])
+        let group = SavedGroup(id: groupID.rawValue, name: "Work", members: [member], layouts: [layout])
+        try store.save(RecoveryState(groups: [group]))
+
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let coordinator = CowaiCoordinator(store: AppStateStore(defaults: defaults), recoveryStore: store)
+        let window = WindowID(processID: 42, token: "editor")
+        coordinator.recovery.reconcile(RecoveryCensus(windows: [window: .init(identity: member.identity)]))
+        let key = CoordinatorRecovery.PlacementKey(layout: .init(group: groupID, location: external), memberID: member.id)
+
+        let unplugged = [builtIn.displayID: area]
+        let connected = [builtIn.displayID: area, external.displayID: externalArea]
+        var location = external
+        var frame = original
+        var minimumSize = CGSize.zero
+        var writes = 0
+        func recover(in areas: [String: CGRect], resize: (CGRect) -> CGRect = { $0 }) {
+            let sites = [builtIn, external].filter { areas[$0.displayID] != nil }
+            let topology = RecoveryTopology(visibleFrames: areas, primaryDisplayID: builtIn.displayID)
+            coordinator.restoreRecoveryFrames(connected: Set(areas.keys),
+                                              active: Dictionary(uniqueKeysWithValues: sites.map { ($0.displayID, $0) }),
+                                              topology: topology, canPlace: true, locationOf: { _ in location },
+                                              place: { placement, _, _, destination, allowWrite in
+                let didWrite = allowWrite && (location != destination || frame != placement.frame)
+                if didWrite {
+                    writes += 1
+                    location = destination
+                    frame = resize(placement.frame)
+                }
+                let actual = RecoveryWindowFrame(location: location, frame: frame, minimumSize: minimumSize)
+                return RecoveryFrameResult(actual: actual, attemptedWrite: didWrite)
+            })
+        }
+        func resizeHeightOnly(_ requested: CGRect) -> CGRect {
+            CGRect(x: requested.minX, y: requested.minY, width: frame.width, height: requested.height)
+        }
+
+        recover(in: connected)
+        #expect(coordinator.recovery.restored[key] == window)
+
+        location = builtIn
+        frame = CGRect(x: 460, y: 170, width: 340, height: 250)
+        recover(in: unplugged, resize: resizeHeightOnly)
+        #expect(writes == 1)
+        #expect(frame == CGRect(x: 400, y: 124, width: 340, height: 300))
+        try #require(coordinator.recovery.displaced[member.id]?.fallback == nil)
+
+        minimumSize = CGSize(width: 500, height: 0)
+        let attainable = CGRect(x: 300, y: 124, width: 500, height: 300)
+        recover(in: unplugged) { _ in attainable }
+        #expect(writes == 2)
+        #expect(frame == attainable)
+        #expect(coordinator.recovery.displaced[member.id]?.fallback == builtIn)
+
+        for _ in 0..<8 { recover(in: connected, resize: resizeHeightOnly) }
+        #expect(writes == 5)
+        #expect(location == external)
+        #expect(frame != original)
+        #expect(coordinator.recovery.restored[key] == nil)
+        #expect(coordinator.recovery.displaced[member.id] != nil)
+
+        // The home request is unchanged when only the other display's work area changes.
+        recover(in: [builtIn.displayID: area.insetBy(dx: 0, dy: 10), external.displayID: externalArea])
+        #expect(writes == 6)
+        #expect(frame == original)
+        #expect(coordinator.recovery.restored[key] == window)
+        #expect(coordinator.recovery.displaced[member.id] == nil)
+    }
+
+    @Test func recoveryPollingBacksOffAndWakesForLifecycleChanges() async throws {
+        let store = temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
+        let recovery = CoordinatorRecovery(store: store)
+        let member = SavedMember(identity: .init(appID: "example.editor", documentID: "file:///work"))
+        let id = WindowID(processID: 11, token: "editor")
+        var census = RecoveryCensus(windows: [id: .init(identity: member.identity)])
+        var polls = 0
+        recovery.startPolling { [unowned recovery] in
+            polls += 1
+            recovery.reconcile(census)
+        }
+        defer { recovery.stopPolling() }
+        #expect(recovery.pollTask == nil)
+
+        recovery.update(try RecoveryState(groups: [SavedGroup(id: groupID.rawValue, name: "Work", members: [member])]))
+        let firstFallback = try #require(recovery.pollTask)
+        recovery.requestPoll(for: member.identity.appID)
+        #expect(firstFallback.isCancelled)
+        let launchPoll = try #require(recovery.pollTask)
+        await launchPoll.value
+        #expect(polls == 1)
+        #expect(recovery.rebinder.bindings[member.id] == id)
+        #expect(recovery.nextPollDelay == .seconds(1))
+
+        for _ in 0..<3 { recovery.reconcile(census) }
+        #expect(recovery.nextPollDelay == .seconds(5))
+        recovery.scheduleNextPoll()
+        let idlePoll = try #require(recovery.pollTask)
+        recovery.requestPoll(for: "example.unrelated")
+        #expect(!idlePoll.isCancelled)
+
+        let relaunched = WindowID(processID: 12, token: "replacement")
+        census = RecoveryCensus(windows: [relaunched: .init(identity: member.identity)])
+        recovery.applicationTerminated(id.processID, appID: member.identity.appID)
+        #expect(idlePoll.isCancelled)
+        let terminationPoll = try #require(recovery.pollTask)
+        recovery.requestPoll(for: member.identity.appID)
+        #expect(terminationPoll.isCancelled)
+        let relaunchPoll = try #require(recovery.pollTask)
+        await relaunchPoll.value
+        #expect(polls == 2)
+        #expect(recovery.rebinder.bindings[member.id] == relaunched)
+        #expect(recovery.nextPollDelay == .seconds(1))
+
+        let nextPoll = try #require(recovery.pollTask)
+        recovery.refreshAfterDesktopSettles()
+        #expect(polls == 3)
+        #expect(nextPoll.isCancelled)
+        let finalFallback = try #require(recovery.pollTask)
+        recovery.deleteGroups([groupID.rawValue])
+        #expect(finalFallback.isCancelled)
+        #expect(recovery.pollTask == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func appOnlyRecoveryWaitsForASettledSingletonAndKeepsAmbiguityExplicit(separateProcesses: Bool) throws {
         let store = temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
         let identity = RecoveryWindowIdentity(appID: "example.editor")
@@ -193,26 +329,67 @@ struct RecoveryIntegrationTests {
         let recovery = CoordinatorRecovery(store: store)
         recovery.update(state)
         let first = WindowID(processID: 11, token: "first")
-        let second = WindowID(processID: 11, token: "second")
+        let second = WindowID(processID: separateProcesses ? 12 : 11, token: "second")
         let window = ObservedRecoveryWindow(identity: identity, title: "Untitled")
 
         recovery.reconcile(RecoveryCensus(windows: [first: window]), now: 0)
         #expect(recovery.rebinder.bindings.isEmpty)
         recovery.reconcile(RecoveryCensus(windows: [first: window, second: window]), now: 1)
         #expect(recovery.rebinder.unresolved.first?.candidates.count == 2)
+        if separateProcesses { recovery.applicationTerminated(first.processID, appID: identity.appID) }
         recovery.reconcile(RecoveryCensus(windows: [second: window]), now: 2)
-        recovery.reconcile(RecoveryCensus(windows: [second: window]), now: 4)
+        recovery.invalidateCensus()
+        for time in 3...5 { recovery.reconcile(RecoveryCensus(windows: [second: window]), now: TimeInterval(time)) }
         #expect(recovery.rebinder.bindings.isEmpty)
+        #expect(recovery.nextPollDelay == .seconds(5))
 
         try recovery.rebinder.select(second, for: member.id, in: state, windows: [second: window])
-        recovery.reconcile(RecoveryCensus(incompleteAppIDs: [identity.appID]), now: 5)
+        recovery.reconcile(RecoveryCensus(incompleteAppIDs: [identity.appID]), now: 6)
         #expect(recovery.rebinder.bindings[member.id] == second)
-        recovery.reconcile(RecoveryCensus(), now: 6)
-        let relaunched = WindowID(processID: 12, token: "replacement")
+        recovery.applicationTerminated(second.processID, appID: identity.appID)
+        let relaunched = WindowID(processID: 13, token: "replacement")
         recovery.reconcile(RecoveryCensus(windows: [relaunched: window]), now: 7)
         #expect(recovery.rebinder.bindings.isEmpty)
-        recovery.reconcile(RecoveryCensus(windows: [relaunched: window]), now: 9)
+        #expect(recovery.nextPollDelay == .seconds(1))
+        recovery.reconcile(RecoveryCensus(windows: [relaunched: window]), now: 8)
+        #expect(recovery.rebinder.bindings.isEmpty)
+        recovery.reconcile(RecoveryCensus(windows: [relaunched: window]), now: 8.5)
         #expect(recovery.rebinder.bindings[member.id] == relaunched)
+    }
+
+    @Test func recoverySelectionUsesFreshCandidatesAndRecordsTheirAmbiguity() throws {
+        let store = temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
+        let identity = RecoveryWindowIdentity(appID: "example.editor")
+        let member = SavedMember(identity: identity, title: "Untitled")
+        try store.save(RecoveryState(groups: [SavedGroup(id: groupID.rawValue, name: "Work", members: [member])]))
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let app = CowaiCoordinator(store: AppStateStore(defaults: defaults), recoveryStore: store)
+        let expired = WindowID(processID: 11, token: "expired")
+        let remaining = WindowID(processID: 11, token: "remaining")
+        let window = ObservedRecoveryWindow(identity: identity, title: "Untitled")
+        app.recovery.reconcile(RecoveryCensus(windows: [expired: window], positions: [expired: .zero]))
+        #expect(app.recovery.rebinder.unresolved.first?.candidates[expired] == window)
+
+        let fresh = RecoveryCensus(windows: [remaining: window], positions: [remaining: CGPoint(x: 50, y: 50)])
+        #expect(!app.applyRecoverySelection(member.id, to: expired, from: fresh))
+        #expect(app.recovery.rebinder.bindings.isEmpty)
+        #expect(app.recovery.rebinder.unresolved.first?.candidates == fresh.windows)
+        #expect(app.recovery.candidatePositions == fresh.positions)
+        #expect(app.model.group(containing: expired) == nil)
+
+        let sibling = WindowID(processID: 11, token: "sibling")
+        let withSibling = RecoveryCensus(windows: [remaining: window, sibling: window])
+        #expect(app.applyRecoverySelection(member.id, to: remaining, from: withSibling))
+        #expect(app.recovery.rebinder.bindings[member.id] == remaining)
+        #expect(app.model.group(containing: remaining) == groupID)
+
+        let now = ProcessInfo.processInfo.systemUptime
+        let afterClosingSelected = RecoveryCensus(windows: [sibling: window])
+        app.recovery.reconcile(afterClosingSelected, now: now)
+        app.recovery.reconcile(afterClosingSelected, now: now + 2)
+        #expect(app.recovery.rebinder.bindings.isEmpty)
+        #expect(app.recovery.rebinder.unresolved.first?.candidates == afterClosingSelected.windows)
     }
 
     private func temporaryStore() -> RecoveryStore {

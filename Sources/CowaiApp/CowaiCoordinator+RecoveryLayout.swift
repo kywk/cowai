@@ -1,7 +1,36 @@
 import AppKit
 import CowaiCore
+import CowaiFocus
 import CowaiRecovery
 import CowaiSpaces
+
+struct RecoveryWindowFrame {
+    let location: RecoveryLocation
+    let frame: CGRect
+    let minimumSize: CGSize
+
+    func matches(_ requested: CGRect, at destination: RecoveryLocation, in workArea: CGRect) -> Bool {
+        guard location == destination, !frame.isEmpty else { return false }
+        return frame.matches(requested, tolerance: 1)
+            || frame.matches(attainableFrame(for: requested, in: workArea), tolerance: 1)
+    }
+
+    func attainableFrame(for requested: CGRect, in workArea: CGRect) -> CGRect {
+        let width = max(requested.width, minimumSize.width)
+        let height = max(requested.height, minimumSize.height)
+        guard width <= workArea.width, height <= workArea.height else { return requested }
+        return CGRect(x: min(requested.minX, workArea.maxX - width), y: min(requested.minY, workArea.maxY - height),
+                      width: width, height: height)
+    }
+}
+
+struct RecoveryFrameResult {
+    let actual: RecoveryWindowFrame?
+    let attemptedWrite: Bool
+}
+
+typealias RecoveryFramePlacer = (RecoveryPlacement, WindowID, RecoveryLocation?, RecoveryLocation,
+                                  _ allowWrite: Bool) -> RecoveryFrameResult?
 
 extension CowaiCoordinator {
     func canEditRecoveryLayout(_ group: GroupID, near window: LiveWindow, members: [WindowID],
@@ -92,21 +121,23 @@ extension CowaiCoordinator {
                               canPlace: canApplyRecoveryFrames && !WindowOperations.frontmostHasDialog(),
                               locationOf: { id in
             windows.resolve(id, in: scene).flatMap { scene.recoveryLocation(on: $0.display) }
-        }, place: { placement, id, source, destination in
+        }, place: { placement, id, source, destination, allowWrite in
             applyRecoveryPlacement(placement, to: id, from: source, to: destination,
-                                   workArea: visibleFrames[placement.displayID])
+                                   workArea: visibleFrames[placement.displayID], allowWrite: allowWrite)
         })
     }
 
     func restoreRecoveryFrames(connected: Set<String>, active: [String: RecoveryLocation], topology: RecoveryTopology,
                                canPlace: Bool, locationOf: (WindowID) -> RecoveryLocation?,
-                               place: (RecoveryPlacement, WindowID, RecoveryLocation?, RecoveryLocation) -> Bool) {
+                               place: RecoveryFramePlacer) {
         guard let saved = recovery.saved else { return }
+        recovery.updatePlacementTopology(connected: connected, topology: topology)
         let bindings = recovery.rebinder.bindings
         for (member, home) in recovery.observedHomes where bindings[member] == home.windowID &&
             !connected.contains(home.placement.layout.location.displayID) {
             if recovery.displaced[member] == nil {
                 recovery.displaced[member] = .init(home: home, fallback: nil)
+                recovery.restored.removeValue(forKey: home.placement)
             }
         }
         var observedHomes: [UUID: CoordinatorRecovery.Home] = [:]
@@ -141,7 +172,8 @@ extension CowaiCoordinator {
                 if source == site { observedHomes[member.id] = home }
                 guard canPlace, recovery.restored[key] != id,
                       let proposal = topology.placements(for: layout).first(where: { $0.memberID == member.id }),
-                      place(proposal, id, source, site)
+                      recovery.confirmPlacement(proposal, at: key, for: id, from: source, to: site,
+                                                topology: topology, place: place)
                 else { continue }
                 recovery.restored[key] = id
                 observedHomes[member.id] = home
@@ -152,8 +184,7 @@ extension CowaiCoordinator {
 
     private func restoreDisplaced(_ displaced: CoordinatorRecovery.Displaced, windowID: WindowID, source: RecoveryLocation?,
                                   connected: Set<String>, active: [String: RecoveryLocation],
-                                  topology: RecoveryTopology,
-                                  place: (RecoveryPlacement, WindowID, RecoveryLocation?, RecoveryLocation) -> Bool) -> Bool {
+                                  topology: RecoveryTopology, place: RecoveryFramePlacer) -> Bool {
         let key = displaced.home.placement
         let origin = key.layout.location
         let member = key.memberID
@@ -165,35 +196,51 @@ extension CowaiCoordinator {
             guard !proposal.isFallback, destination == origin,
                   source?.sharesDesktop(with: origin) == true ||
                     displaced.fallback.map({ $0 == source }) == true || (displaced.fallback == nil && sameWindow),
-                  place(proposal, windowID, source, origin) else { return false }
+                  recovery.confirmPlacement(proposal, at: key, for: windowID, from: source, to: origin,
+                                            topology: topology, place: place) else { return false }
             recovery.displaced.removeValue(forKey: member)
             recovery.restored[key] = windowID
             return true
         }
         guard proposal.isFallback, sameWindow,
               displaced.fallback.map({ !connected.contains($0.displayID) }) ?? true,
-              place(proposal, windowID, source, destination) else { return false }
+              recovery.confirmPlacement(proposal, at: key, for: windowID, from: source, to: destination,
+                                        topology: topology, place: place) else { return false }
         recovery.displaced[member]?.fallback = destination
         return false
     }
 
     private func applyRecoveryPlacement(_ placement: RecoveryPlacement, to windowID: WindowID,
                                         from source: RecoveryLocation?, to destination: RecoveryLocation,
-                                        workArea: CGRect?) -> Bool {
-        guard canApplyRecoveryFrames, !WindowOperations.frontmostHasDialog(),
+                                        workArea: CGRect?, allowWrite: Bool) -> RecoveryFrameResult? {
+        guard canApplyRecoveryFrames, !WindowOperations.frontmostHasDialog(), let workArea,
               let current = scene(),
               let display = current.spaces.displays.first(where: { $0.uuid?.uuidString == destination.displayID }),
-              current.recoveryLocation(on: display) == destination, display.visibleFrame == workArea else { return false }
+              current.recoveryLocation(on: display) == destination, display.visibleFrame == workArea else { return nil }
+        let handle: FocusWindow
+        var target = placement.frame
         if let source {
             guard let window = windows.resolve(windowID, in: current), current.recoveryLocation(on: window.display) == source
-            else { return false }
-            if source == destination, window.frame.matches(placement.frame, tolerance: 1) { return true }
-            guard place(window, in: placement.frame, scene: current) != nil else { return false }
+            else { return nil }
+            let actual = RecoveryWindowFrame(location: source, frame: window.frame, minimumSize: window.minimumSize)
+            if !allowWrite || actual.matches(placement.frame, at: destination, in: workArea) {
+                return RecoveryFrameResult(actual: actual, attemptedWrite: false)
+            }
+            if source == destination { target = actual.attainableFrame(for: placement.frame, in: workArea) }
+            handle = window.handle
         } else {
-            guard let handle = windows.displacedWindowOutsideDisplays(windowID, in: current),
-                  WindowOperations.place(handle.element, in: current.flip(placement.frame)) else { return false }
+            guard allowWrite, let displaced = windows.displacedWindowOutsideDisplays(windowID, in: current) else { return nil }
+            handle = displaced
         }
-        guard let after = scene(), let placed = windows.resolve(windowID, in: after) else { return false }
-        return after.recoveryLocation(on: placed.display) == destination && placed.frame.intersects(display.visibleFrame)
+
+        // The position and size writes can succeed independently. Confirm from the resulting frame.
+        WindowOperations.place(handle.element, in: current.flip(target))
+        guard let after = scene(), let placed = windows.resolve(windowID, in: after),
+              placed.display.visibleFrame == workArea,
+              let location = after.recoveryLocation(on: placed.display) else {
+            return RecoveryFrameResult(actual: nil, attemptedWrite: true)
+        }
+        let actual = RecoveryWindowFrame(location: location, frame: placed.frame, minimumSize: placed.minimumSize)
+        return RecoveryFrameResult(actual: actual, attemptedWrite: true)
     }
 }

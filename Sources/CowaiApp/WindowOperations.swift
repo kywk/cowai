@@ -46,12 +46,17 @@ enum WindowOperations {
 
     static func frontmostHasDialog() -> Bool {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid() else { return false }
-        return hasDialog(in: application(pid), read: dialogAttributes)
+        return hasDialog(in: pid)
     }
 
-    static func hasDialog(in app: AXUIElement, read: (AXUIElement, [String]) -> [String: AnyObject]) -> Bool {
+    static func hasDialog(in pid: pid_t, targetWindow: AXUIElement? = nil) -> Bool {
+        hasDialog(in: application(pid), targetWindow: targetWindow, read: dialogAttributes)
+    }
+
+    static func hasDialog(in app: AXUIElement, targetWindow: AXUIElement? = nil,
+                          read: (AXUIElement, [String]) -> [String: AnyObject]) -> Bool {
         let focus = read(app, [kAXFocusedWindowAttribute, kAXFocusedUIElementAttribute])
-        guard let window = element(focus[kAXFocusedWindowAttribute]) else { return false }
+        guard let window = element(focus[kAXFocusedWindowAttribute]) ?? targetWindow else { return false }
 
         let dialogRoles = [kAXSheetRole, kAXDialogSubrole, kAXSystemDialogSubrole]
         let dialogFields = [kAXRoleAttribute, kAXSubroleAttribute, kAXModalAttribute]
@@ -62,10 +67,11 @@ enum WindowOperations {
                 || attributes[kAXModalAttribute] as? Bool == true
         }
 
-        let windowAttributes = read(window, dialogFields + [sheetsAttribute])
-        if isDialog(windowAttributes) || (windowAttributes[sheetsAttribute] as? [AXUIElement])?.isEmpty == false {
-            return true
+        func reportsModalOrSheets(_ window: AXUIElement) -> Bool {
+            let attributes = read(window, dialogFields + [sheetsAttribute])
+            return isDialog(attributes) || (attributes[sheetsAttribute] as? [AXUIElement])?.isEmpty == false
         }
+        if reportsModalOrSheets(window) { return true }
 
         // A sheet or dialog can own the focused control while AXFocusedWindow still names its host window.
         if let control = element(focus[kAXFocusedUIElementAttribute]), !CFEqual(control, window) {
@@ -83,8 +89,15 @@ enum WindowOperations {
             }
         }
 
-        let children = read(window, [kAXChildrenAttribute])[kAXChildrenAttribute] as? [AXUIElement] ?? []
-        return children.contains { dialogRoles.contains(read($0, [kAXRoleAttribute])[kAXRoleAttribute] as? String ?? "") }
+        func hasDialogChild(_ window: AXUIElement) -> Bool {
+            let children = read(window, [kAXChildrenAttribute])[kAXChildrenAttribute] as? [AXUIElement] ?? []
+            return children.contains { dialogRoles.contains(read($0, [kAXRoleAttribute])[kAXRoleAttribute] as? String ?? "") }
+        }
+
+        if hasDialogChild(window) { return true }
+        // A background app can report a different focused window from the handback target.
+        guard let targetWindow, !CFEqual(window, targetWindow) else { return false }
+        return reportsModalOrSheets(targetWindow) || hasDialogChild(targetWindow)
     }
 
     private static func dialogAttributes(_ element: AXUIElement, _ names: [String]) -> [String: AnyObject] {
@@ -115,7 +128,7 @@ enum WindowOperations {
         return app
     }
 
-    private static func frame(position: CFTypeRef, dimensions: CFTypeRef) -> CGRect? {
+    static func frame(position: CFTypeRef, dimensions: CFTypeRef) -> CGRect? {
         guard CFGetTypeID(position) == AXValueGetTypeID(), let size = size(from: dimensions) else { return nil }
         var point = CGPoint.zero
         guard AXValueGetValue(position as! AXValue, .cgPoint, &point), point.x.isFinite, point.y.isFinite else { return nil }

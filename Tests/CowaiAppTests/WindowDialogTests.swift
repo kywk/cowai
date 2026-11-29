@@ -9,6 +9,18 @@ struct WindowDialogTests {
         #expect(snapshot.hasDialog)
     }
 
+    @Test(arguments: [false, true])
+    func backgroundDocumentWithAttachedSheetProtectsInput(_ reportsFocusedSibling: Bool) {
+        var snapshot = SafariFocusSnapshot()
+        snapshot.attributes[.app] = reportsFocusedSibling ? [kAXFocusedWindowAttribute: Node.sibling.element] : [:]
+        snapshot.attributes[.sibling] = snapshot.attributes[.window]
+        snapshot.targetWindow = Node.window.element
+        #expect(!snapshot.hasDialog)
+
+        snapshot.attributes[.window]?[kAXChildrenAttribute] = [Node.sheet.element] as NSArray
+        #expect(snapshot.hasDialog)
+    }
+
     @Test func topLevelSheetProtectsInputWhenWindowReportsNoSheets() {
         var snapshot = SafariFocusSnapshot()
         snapshot.attributes[.field]?[kAXTopLevelUIElementAttribute] = Node.sheet.element
@@ -33,12 +45,13 @@ struct WindowDialogTests {
     }
 
     private enum Node: pid_t {
-        case app = 40_001, window, field, group, sheet
+        case app = 40_001, window, field, group, sheet, sibling
 
         var element: AXUIElement { AXUIElementCreateApplication(rawValue) }
     }
 
     private struct SafariFocusSnapshot {
+        var targetWindow: AXUIElement?
         var attributes: [Node: [String: AnyObject]] = [
             .app: [kAXFocusedWindowAttribute: Node.window.element, kAXFocusedUIElementAttribute: Node.field.element],
             .window: [kAXRoleAttribute: kAXWindowRole as NSString, kAXSubroleAttribute: kAXStandardWindowSubrole as NSString,
@@ -50,7 +63,7 @@ struct WindowDialogTests {
         ]
 
         var hasDialog: Bool {
-            WindowOperations.hasDialog(in: Node.app.element) { element, keys in
+            WindowOperations.hasDialog(in: Node.app.element, targetWindow: targetWindow) { element, keys in
                 var pid: pid_t = 0
                 guard AXUIElementGetPid(element, &pid) == .success, let node = Node(rawValue: pid),
                       let values = attributes[node] else { return [:] }
