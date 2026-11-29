@@ -51,6 +51,12 @@ public struct GroupSwitchModel {
         groups[id]?.name = name
     }
 
+    public mutating func deleteGroup(_ id: GroupID) {
+        guard groups.removeValue(forKey: id) != nil else { return }
+        if activeGroupID == id { activeGroupID = nil }
+        if pendingSwitch?.groupID == id { pendingSwitch = nil }
+    }
+
     /// Restore shortcut preference without treating a recovered window as a user focus event.
     public mutating func restoreRecentMembers(_ windows: [WindowID], for groupID: GroupID) {
         guard let group = groups[groupID] else { return }

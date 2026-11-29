@@ -8,6 +8,7 @@ enum GroupMenu {
                          windowGroup: GroupID?, windowAvailable: Bool, canSwitch: Bool,
                          create: @escaping (String) -> Void,
                          rename: @escaping (GroupID, String) -> Void,
+                         delete: @escaping (GroupID) -> Void,
                          assign: @escaping (GroupID) -> Void,
                          remove: @escaping () -> Void,
                          select: @escaping (GroupID) -> Void,
@@ -27,6 +28,8 @@ enum GroupMenu {
                 if let name = askName("重新命名群組", initial: group.name) { rename(group.id, name) }
             }
             addOptions(group, actions)
+            actions.addItem(.separator())
+            add("刪除群組", to: actions) { delete(group.id) }
             item.submenu = actions
             menu.addItem(item)
         }
