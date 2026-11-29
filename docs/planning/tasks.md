@@ -36,7 +36,7 @@
 
 ## 群組辨識與復原增量任務
 
-以下按角色分工，狀態均為待認領。認領時補上 worker、分支與狀態；實機測試共用一個桌面操作時段，同時只由一人操作。
+本輪由 Herdr 管理 GPT-6.2-Sol（max）worker。實機測試共用一個桌面操作時段，同時只由一人操作。
 
 | 任務 | 負責角色與修改範圍 | 前置與交付 |
 |---|---|---|
@@ -45,3 +45,5 @@
 | T9 焦點回歸 | 焦點協調；CowaiFocus、CowaiCore 與對應測試 | 依 T7 的 cowai 事件建立回播；只在重現 R2／R3 偏差時修正。交付快速回切與對話框結果，搭配 T8 核對 A2a、A3a。 |
 | T10 顯示器復原 | 復原；CowaiRecovery 與對應測試 | 可與 T8 平行。交付 R6 雙組拔插回播與窗框預期值，由實機 QA 接手 A6a。 |
 | T11 整合 | PM 與實機 QA；docs/tracking/integration.md、devlog | 整合 T8–T10，執行套件測試、app 打包與受影響實機案例。逐項記錄 PASS／FAIL／NOT_RUN、重現步驟及下一位負責角色；依 T7 提出選窗介面決策。 |
+
+Wave 1 已認領：T7 由 t1q（task/group-entry）負責，T8 由 t1r（task/group-name）負責，T10 由 t1s（task/group-recovery）負責。T7 持有本輪唯一桌面操作時段。
