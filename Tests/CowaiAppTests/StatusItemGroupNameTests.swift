@@ -10,6 +10,7 @@ struct StatusItemGroupNameTests {
     private let groupB = GroupID("b")
     private let safariA = WindowID(processID: 42, token: "safari-a")
     private let safariB = WindowID(processID: 42, token: "safari-b")
+    private let notes = WindowID(processID: 84, token: "notes")
 
     @Test func nameFollowsSuccessfulSwitchesAndRenames() throws {
         try withCoordinator { app in
@@ -48,16 +49,45 @@ struct StatusItemGroupNameTests {
         }
     }
 
-    @Test(arguments: [FocusObservation.applicationActivated, .dialog])
-    func activationOrDialogKeepsTheLastConfirmedName(_ observation: FocusObservation) throws {
-        try withCoordinator { app in
-            let first = try begin(.shortcut(groupA), in: app, at: 1)
-            app.completeSwitch(first.id, focusedWindow: safariA, at: 2)
-            let interrupted = try begin(.focus(.window(safariB), origin: .user), in: app, at: 3)
-            app.model.handle(.focus(observation, origin: .user), at: 4)
-            app.completeSwitch(interrupted.id, focusedWindow: safariB, at: 5)
+    enum SwitchInterruption: CaseIterable {
+        case failedReadback, applicationActivated, dialog
+    }
 
+    @Test(arguments: SwitchInterruption.allCases)
+    func interruptedSwitchKeepsConfirmedGroupAndRetriesOnExplicitSameAppFocus(_ interruption: SwitchInterruption) throws {
+        try withCoordinator { app in
+            var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }
+            let first = try begin(.focus(.window(safariA), origin: .user), in: app, at: now)
+            app.completeSwitch(first.id, focusedWindow: safariA, at: now)
+            let workspace = app.model.workspace
+
+            let interrupted = try begin(.shortcut(groupB), in: app, at: now)
+            #expect(app.model.activeGroupID == groupA)
+            switch interruption {
+            case .failedReadback:
+                app.completeSwitch(interrupted.id, focusedWindow: nil, at: now)
+            case .applicationActivated:
+                app.cancelSwitch(as: .applicationActivated)
+            case .dialog:
+                app.cancelSwitch(as: .dialog)
+            }
+            app.completeSwitch(interrupted.id, focusedWindow: safariB, at: now)
+
+            #expect(app.model.pendingSwitch == nil)
+            #expect(app.model.activeGroupID == groupA)
             #expect(app.currentGroupName == "Planning")
+
+            app.model.handle(.workspaceChanged(workspace), at: now)
+            #expect(app.model.needsClickConfirmation(for: safariB))
+            let retry = try begin(.focus(.window(safariB), origin: .user), in: app, at: now)
+            #expect(retry.id != interrupted.id)
+            #expect(retry.groupID == groupB)
+            #expect(retry.focusTarget == safariB)
+            #expect(retry.windowsToRaise == [notes, safariB])
+            app.completeSwitch(retry.id, focusedWindow: safariB, at: now)
+
+            #expect(app.model.activeGroupID == groupB)
+            #expect(app.currentGroupName == "Writing")
         }
     }
 
@@ -115,9 +145,11 @@ struct StatusItemGroupNameTests {
 
         try app.model.assign(safariA, to: groupA)
         try app.model.assign(safariB, to: groupB)
+        try app.model.assign(notes, to: groupB)
         let space = SpaceID("desktop")
         let observation = WindowObservation(spaceID: space, displayID: DisplayID("main"))
-        app.model.handle(.workspaceChanged(.init(activeSpaceID: space, windows: [safariA: observation, safariB: observation])), at: 0)
+        let windows = [safariA: observation, safariB: observation, notes: observation]
+        app.model.handle(.workspaceChanged(.init(activeSpaceID: space, windows: windows)), at: 0)
         try exercise(app)
     }
 }
