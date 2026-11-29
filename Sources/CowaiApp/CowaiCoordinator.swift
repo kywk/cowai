@@ -449,51 +449,54 @@ final class CowaiCoordinator {
         }
 
         func current() -> Bool {
-            guard !Task.isCancelled, model.isCurrent(plan.id, at: Self.now),
+            guard model.isCurrent(plan.id, at: Self.now),
                   !WindowOperations.frontmostHasDialog() else { return false }
             return focus.currentFocusedWindow().map { allowedFocus.contains($0) } ?? true
         }
 
-        for (id, display, frame) in placements {
-            guard await Self.nextEvent(), current() else { return }
+        func arrange(_ placement: (WindowID, DisplayID, CGRect)) {
+            let (id, display, frame) = placement
             let op = SwitchOperation.arrange(id, on: display)
             guard model.canPerform(op, for: plan.id, at: Self.now), let scene = scene(),
                   let window = windows.resolve(id, in: scene), scope.includes(window),
-                  window.location?.displayID == display else { partial = true; continue }
+                  window.location?.displayID == display else { partial = true; return }
             if !window.frame.matches(frame, tolerance: 1) {
                 let actual = place(window, in: frame, scene: scene)
                 if actual?.matches(frame, tolerance: 1) != true { partial = true }
             }
         }
 
-        for id in plan.windowsToRaise where id != plan.focusTarget {
-            guard await Self.nextEvent(), current() else { return }
+        func raise(_ id: WindowID) {
             guard model.canPerform(.raise(id), for: plan.id, at: Self.now), let scene = scene(),
-                  let window = windows.resolve(id, in: scene), scope.includes(window) else { partial = true; continue }
+                  let window = windows.resolve(id, in: scene), scope.includes(window) else { partial = true; return }
             if allowedFocus.insert(window.handle).inserted { focus.expectFocus(on: window.handle, operationID: plan.id.sequence) }
             if !WindowOperations.raise(window.handle.element) { partial = true }
         }
 
-        guard await Self.nextEvent(), current(), let scene = scene(),
-              model.canPerform(.focus(plan.focusTarget), for: plan.id, at: Self.now),
-              let target = windows.resolve(plan.focusTarget, in: scene), scope.includes(target) else { return }
-        if focus.currentFocusedWindow() != target.handle {
-            allowedFocus.insert(target.handle)
-            focus.expectFocus(on: target.handle, operationID: plan.id.sequence)
-            expectedActivation = (target.id.processID, Self.now + 300)
-            _ = WindowOperations.focus(target.handle.element)
+        func requestFocus() -> LiveWindow? {
+            guard let scene = scene(), model.canPerform(.focus(plan.focusTarget), for: plan.id, at: Self.now),
+                  let target = windows.resolve(plan.focusTarget, in: scene), scope.includes(target) else { return nil }
+            if focus.currentFocusedWindow() != target.handle {
+                allowedFocus.insert(target.handle)
+                focus.expectFocus(on: target.handle, operationID: plan.id.sequence)
+                expectedActivation = (target.id.processID, Self.now + 300)
+                _ = WindowOperations.focus(target.handle.element)
+            }
+            return target
         }
 
-        // Activation is asynchronous. Read back the real focused window without guessing
-        // from the application event or attempting to steal focus again.
-        for _ in 0..<12 {
-            guard await Self.nextEvent(milliseconds: 25), current() else { return }
-            if focus.currentFocusedWindow() == target.handle {
-                focusedTarget = target
-                return
-            }
+        let outcome = await SwitchExecutor.run(
+            plan, placements: placements, isCurrent: current, arrange: arrange, raise: raise,
+            requestFocus: requestFocus, verifyFocus: { focus.currentFocusedWindow() == $0.handle }
+        )
+        switch outcome {
+        case .focused(let target):
+            focusedTarget = target
+        case .focusUnverified:
+            feedback = "無法確認輸入焦點已回到目標視窗"
+        case .interrupted:
+            break
         }
-        feedback = "無法確認輸入焦點已回到目標視窗"
     }
 
     func completeSwitch(_ id: SwitchID, focusedWindow: WindowID?, at now: UInt64) {
@@ -501,13 +504,6 @@ final class CowaiCoordinator {
     }
 
     private static var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }
-
-    private static func nextEvent(milliseconds: UInt64 = 12) async -> Bool {
-        do {
-            try await Task.sleep(nanoseconds: milliseconds * 1_000_000)
-            return true
-        } catch { return false }
-    }
 
     func cancelSwitch(as observation: FocusObservation) {
         model.handle(.focus(observation, origin: .user), at: Self.now)
