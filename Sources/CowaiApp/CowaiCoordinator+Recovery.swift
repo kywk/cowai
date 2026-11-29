@@ -191,10 +191,11 @@ extension CowaiCoordinator {
     private func synchronizeRecoveredMembers(previous: [UUID: WindowID]) {
         let bindings = recovery.rebinder.bindings
         guard previous != bindings, let saved = recovery.saved else { return }
+        let boundWindows = Set(bindings.values)
         for (memberID, windowID) in previous where bindings[memberID] != windowID {
             model.remove(windowID)
+            if !boundWindows.contains(windowID) { windows.clearObservedFocus(windowID) }
         }
-        let boundWindows = Set(bindings.values)
         for group in saved.groups {
             let groupID = GroupID(group.id)
             for member in group.members {
@@ -203,6 +204,7 @@ extension CowaiCoordinator {
             let sessionRecent = model.groups[groupID]?.recentMembers.filter { !boundWindows.contains($0) } ?? []
             model.restoreRecentMembers(sessionRecent + group.recentMemberIDs.compactMap { bindings[$0] }, for: groupID)
         }
+        preserveUnassignedFocus(identifying: windows.registeredID)
     }
 
     private func removeSessionPlacement(_ memberID: UUID, from group: GroupID) {

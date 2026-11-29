@@ -78,6 +78,7 @@ final class VisibleWindows {
     private struct Registration {
         let identity: Identity
         var quartzNumber: CGWindowID?
+        var lastFocusedAt: UInt64? = nil
     }
 
     // Loaded on demand when experimental desktop identification is enabled.
@@ -92,12 +93,42 @@ final class VisibleWindows {
     }
 
     func verify(_ handle: FocusWindow, in scene: DesktopScene) -> LiveWindow? {
-        guard let (app, details, quartz) = eligibleWindow(handle, in: scene),
-              let display = scene.display(for: scene.flip(quartz.frame)) else { return nil }
+        guard let (app, details, quartz) = eligibleWindow(handle, in: scene) else { return nil }
+        return liveWindow(handle, launchDate: app.launchDate, details: details, quartz: quartz, in: scene)
+    }
+
+    /// Reads each owning application once for this workspace observation.
+    func observePublicMembers(_ ids: [WindowID], in scene: DesktopScene) -> [LiveWindow] {
+        let quartzByPID = Dictionary(grouping: scene.windowList, by: \.pid)
+        var observations: [WindowID: LiveWindow] = [:]
+        for (pid, members) in Dictionary(grouping: ids, by: \.processID) {
+            guard let quartz = quartzByPID[pid], let app = eligibleApplication(pid) else { continue }
+            let launchDate = app.launchDate
+            let candidates = members.compactMap { id -> (id: WindowID, handle: FocusWindow)? in
+                guard let identity = registrations[id]?.identity, identity.launchDate == launchDate else { return nil }
+                return (id, identity.handle)
+            }
+            guard !candidates.isEmpty else { continue }
+            let reading = PublicWindowRead(members: Set(candidates.map(\.handle.element)), quartz: quartz,
+                                          readWindows: { publicWindowList(of: app) })
+            for (id, handle) in candidates {
+                guard let (details, quartz) = reading.match(handle.element),
+                      let window = liveWindow(handle, launchDate: launchDate, details: details, quartz: quartz, in: scene),
+                      window.id == id else { continue }
+                observations[id] = window
+            }
+        }
+        // Group order breaks ties between focus observations in the same millisecond.
+        return ids.compactMap { observations[$0] }
+    }
+
+    private func liveWindow(_ handle: FocusWindow, launchDate: Date?, details: WindowOperations.Details,
+                            quartz: DesktopScene.QuartzWindow, in scene: DesktopScene) -> LiveWindow? {
+        guard let display = scene.display(for: scene.flip(quartz.frame)) else { return nil }
 
         let location = scene.location(on: display)
         if scene.spaces.status == .identified, location == nil { return nil }
-        let id = register(handle, launchDate: app.launchDate, number: quartz.number)
+        let id = register(handle, launchDate: launchDate, number: quartz.number)
         return LiveWindow(id: id, handle: handle, display: display, location: location,
                           frame: scene.flip(details.frame), minimumSize: details.minimumSize)
     }
@@ -144,6 +175,24 @@ final class VisibleWindows {
         return ids[Identity(handle: handle, launchDate: app.launchDate)]
     }
 
+    func recordObservedFocus(_ id: WindowID, at time: UInt64) {
+        registrations[id]?.lastFocusedAt = time
+    }
+
+    func clearObservedFocus(_ id: WindowID) {
+        registrations[id]?.lastFocusedAt = nil
+    }
+
+    func mostRecentlyFocused(in ids: [WindowID]) -> WindowID? {
+        var recent: (id: WindowID, time: UInt64)?
+        for id in ids {
+            if let time = registrations[id]?.lastFocusedAt, recent.map({ time > $0.time }) ?? true {
+                recent = (id, time)
+            }
+        }
+        return recent?.id
+    }
+
     private func register(_ handle: FocusWindow, launchDate: Date?, number: CGWindowID?) -> WindowID {
         let identity = Identity(handle: handle, launchDate: launchDate)
         if let id = ids[identity], let registration = registrations[id] {
@@ -167,31 +216,99 @@ final class VisibleWindows {
     private func eligibleWindow(_ handle: FocusWindow, in scene: DesktopScene)
         -> (NSRunningApplication, WindowOperations.Details, DesktopScene.QuartzWindow)? {
         let pid = handle.processIdentifier
-        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
-              app.activationPolicy == .regular, !app.isHidden,
-              scene.windowList.contains(where: { $0.pid == pid }),
+        guard let app = eligibleApplication(pid), scene.windowList.contains(where: { $0.pid == pid }),
               let details = WindowOperations.details(of: handle.element),
-              let quartz = match(handle, frame: details.frame, in: scene) else { return nil }
+              let quartz = match(handle, frame: details.frame, in: scene, app: app) else { return nil }
         return (app, details, quartz)
     }
 
-    private func match(_ handle: FocusWindow, frame: CGRect, in scene: DesktopScene) -> DesktopScene.QuartzWindow? {
+    private func eligibleApplication(_ pid: pid_t) -> NSRunningApplication? {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+              app.activationPolicy == .regular, !app.isHidden else { return nil }
+        return app
+    }
+
+    private func publicWindowList(of app: NSRunningApplication) -> [AXUIElement] {
+        let pid = app.processIdentifier
+        guard let elements = WindowOperations.windowList(of: pid) else { return [] }
+        if app.isFinishedLaunching { clearFocusMissing(processID: pid, keeping: Set(elements)) }
+        return elements
+    }
+
+    func clearFocusMissing(processID: pid_t, keeping elements: Set<AXUIElement>) {
+        // AXWindows includes windows outside this scene, so lack of Quartz visibility does not expire focus.
+        for (id, registration) in registrations where id.processID == processID && registration.lastFocusedAt != nil {
+            if !elements.contains(registration.identity.handle.element) { clearObservedFocus(id) }
+        }
+    }
+
+    private func match(_ handle: FocusWindow, frame: CGRect, in scene: DesktopScene,
+                       app: NSRunningApplication) -> DesktopScene.QuartzWindow? {
         let pid = handle.processIdentifier
         if scene.spaces.status == .identified, let number = windowNumbers?.number(for: handle.element) {
             return scene.windowList.first { $0.number == number && $0.pid == pid }
         }
 
+        return PublicWindowRead.match(handle.element, frame: frame, quartz: scene.windowList.filter { $0.pid == pid },
+                                      readWindows: { publicWindowList(of: app) }, readFrame: WindowOperations.frame)
+    }
+}
+
+/// One synchronous public-mode read of a single application's windows.
+struct PublicWindowRead {
+    typealias Match = (details: WindowOperations.Details, quartz: DesktopScene.QuartzWindow)
+    private let matches: [AXUIElement: Match]
+
+    init(members: Set<AXUIElement>, quartz: [DesktopScene.QuartzWindow], readWindows: () -> [AXUIElement],
+         readDetails: (AXUIElement) -> WindowOperations.Details? = WindowOperations.details,
+         readFrame: (AXUIElement) -> CGRect? = WindowOperations.frame) {
+        let elements = readWindows()
+        let reported = Set(elements)
+        var frames: [AXUIElement: CGRect] = [:]
+        var candidates: [AXUIElement: Match] = [:]
+        for element in members.intersection(reported) {
+            guard let member = readDetails(element) else { continue }
+            frames[element] = member.frame
+            if let match = Self.uniqueQuartz(for: member.frame, in: quartz) {
+                candidates[element] = (member, match)
+            }
+        }
+        guard !candidates.isEmpty else { matches = [:]; return }
+
+        // All reported siblings can make an otherwise eligible member ambiguous.
+        for element in reported where frames[element] == nil { frames[element] = readFrame(element) }
+        matches = candidates.filter { element, candidate in
+            Self.isUniqueAXMatch(element, frame: candidate.details.frame, quartz: candidate.quartz,
+                                 elements: elements, readFrame: { frames[$0] })
+        }
+    }
+
+    func match(_ element: AXUIElement) -> Match? {
+        matches[element]
+    }
+
+    static func match(_ element: AXUIElement, frame: CGRect, quartz: [DesktopScene.QuartzWindow],
+                      readWindows: () -> [AXUIElement], readFrame: (AXUIElement) -> CGRect?) -> DesktopScene.QuartzWindow? {
+        guard let quartz = uniqueQuartz(for: frame, in: quartz),
+              isUniqueAXMatch(element, frame: frame, quartz: quartz, elements: readWindows(), readFrame: readFrame)
+        else { return nil }
+        return quartz
+    }
+
+    private static func uniqueQuartz(for frame: CGRect, in quartz: [DesktopScene.QuartzWindow]) -> DesktopScene.QuartzWindow? {
         // Public APIs expose separate AX and Quartz lists. Require an unambiguous match
         // in both directions, even when an off-screen AX sibling shares the same bounds.
-        let matchingQuartz = scene.windowList.filter { $0.pid == pid && $0.frame.matches(frame, tolerance: 1) }
-        guard matchingQuartz.count == 1, let quartz = matchingQuartz.first else { return nil }
-        let matchingAX = WindowOperations.windows(of: pid).filter {
-            // Include every reported window in the comparison when its bounds are available.
-            let bounds = CFEqual($0, handle.element) ? frame : WindowOperations.frame(of: $0)
+        let matches = quartz.filter { $0.frame.matches(frame, tolerance: 1) }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private static func isUniqueAXMatch(_ element: AXUIElement, frame: CGRect, quartz: DesktopScene.QuartzWindow,
+                                        elements: [AXUIElement], readFrame: (AXUIElement) -> CGRect?) -> Bool {
+        let matches = elements.filter {
+            let bounds = CFEqual($0, element) ? frame : readFrame($0)
             return bounds?.matches(quartz.frame, tolerance: 1) == true
         }
-        guard matchingAX.count == 1, let element = matchingAX.first, CFEqual(element, handle.element) else { return nil }
-        return quartz
+        return matches.count == 1 && matches.first.map { CFEqual($0, element) } == true
     }
 }
 
