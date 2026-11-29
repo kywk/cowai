@@ -41,6 +41,10 @@ private final class CowaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     func applicationWillTerminate(_ notification: Notification) { coordinator.stop() }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        coordinator.namingDialog.interrupt()
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         let app = coordinator
         app.refreshAccess()
@@ -59,7 +63,10 @@ private final class CowaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         GroupMenu.populate(menu, groups: Array(app.model.groups.values), active: app.model.activeGroupID,
                            windowGroup: group, windowAvailable: focused != nil, canSwitch: app.isTrusted,
-                           create: { app.create($0) }, rename: { app.rename($0, to: $1) },
+                           create: { app.nameGroup("建立群組", save: app.create) },
+                           rename: { group in
+                               app.nameGroup("重新命名群組", initial: group.name) { app.rename(group.id, to: $0) }
+                           },
                            delete: { app.delete($0) },
                            assign: { if let focused { app.assign(focused.id, to: $0) } },
                            remove: { if let focused { app.remove(focused.id) } },

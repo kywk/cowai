@@ -6,16 +6,14 @@ import CowaiCore
 enum GroupMenu {
     static func populate(_ menu: NSMenu, groups: [WindowGroup], active: GroupID?,
                          windowGroup: GroupID?, windowAvailable: Bool, canSwitch: Bool,
-                         create: @escaping (String) -> Void,
-                         rename: @escaping (GroupID, String) -> Void,
+                         create: @escaping () -> Void,
+                         rename: @escaping (WindowGroup) -> Void,
                          delete: @escaping (GroupID) -> Void,
                          assign: @escaping (GroupID) -> Void,
                          remove: @escaping () -> Void,
                          select: @escaping (GroupID) -> Void,
                          addOptions: (WindowGroup, NSMenu) -> Void) {
-        add("建立群組…", to: menu, symbol: "rectangle.stack.badge.plus") {
-            if let name = askName("建立群組") { create(name) }
-        }
+        add("建立群組…", to: menu, symbol: "rectangle.stack.badge.plus", perform: create)
         for group in groups.sorted(by: { ($0.name, $0.id.rawValue) < ($1.name, $1.id.rawValue) }) {
             let item = NSMenuItem(title: "\(group.name) (\(group.members.count))", action: nil, keyEquivalent: "")
             item.state = group.id == active ? .on : .off
@@ -24,9 +22,7 @@ enum GroupMenu {
             add("切換至此群組", to: actions, enabled: canSwitch && !group.members.isEmpty) { select(group.id) }
             let assignTitle = windowGroup == nil ? "將目前視窗加入此群組" : "將目前視窗移至此群組"
             add(assignTitle, to: actions, enabled: windowAvailable && windowGroup != group.id) { assign(group.id) }
-            add("重新命名…", to: actions) {
-                if let name = askName("重新命名群組", initial: group.name) { rename(group.id, name) }
-            }
+            add("重新命名…", to: actions) { rename(group) }
             addOptions(group, actions)
             actions.addItem(.separator())
             add("刪除群組", to: actions) { delete(group.id) }
@@ -53,25 +49,6 @@ enum GroupMenu {
         item.submenu = actions
         menu.addItem(item)
         return actions
-    }
-
-    private static func askName(_ title: String, initial: String = "") -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let field = NSTextField(string: initial)
-        field.frame.size = NSSize(width: 250, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "儲存")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field
-        if #available(macOS 14, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
     }
 }
 

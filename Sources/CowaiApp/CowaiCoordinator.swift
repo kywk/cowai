@@ -10,6 +10,7 @@ import CowaiTiling
 final class CowaiCoordinator {
     private let store: AppStateStore
     let recovery: CoordinatorRecovery
+    let namingDialog = NamingDialog()
     private(set) var state: AppState
     var model = GroupSwitchModel() {
         didSet { updateCurrentGroupName() }
@@ -37,6 +38,7 @@ final class CowaiCoordinator {
     private var executingID: SwitchID?
     private var initiatingFocus: FocusWindow?
     private var expectedActivation: (pid: pid_t, expires: UInt64)?
+    private static let namingFocusOperationID = UInt64.max
 
     private(set) lazy var groupKeys = GroupHotKeys { [weak self] slot in
         guard let self, let group = self.state.groups.first(where: { $0.shortcut == slot }) else { return }
@@ -103,9 +105,11 @@ final class CowaiCoordinator {
 
     var isTrusted: Bool { FocusObserver.isAccessibilityTrusted() }
 
-    var canApplyRecoveryFrames: Bool {
+    private var windowOperationsAreIdle: Bool {
         executingID == nil && NSApp.modalWindow == nil && NSEvent.pressedMouseButtons == 0
     }
+
+    var canApplyRecoveryFrames: Bool { windowOperationsAreIdle }
 
     func requestAccess() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
@@ -168,6 +172,40 @@ final class CowaiCoordinator {
     func currentWindow() -> LiveWindow? {
         guard NSApp.modalWindow == nil, let handle = focusedHandle(), let scene = scene() else { return nil }
         return windows.verify(handle, in: scene)
+    }
+
+    func nameGroup(_ title: String, initial: String = "", save: (String) -> Void) {
+        guard NSApp.modalWindow == nil else { return }
+        namingDialog.run(
+            capture: verifiedDocumentBeforeNaming,
+            prompt: {
+                unsettledFocus = nil
+                cancelSwitch(as: .dialog)
+                return NamingDialog.askName(title, initial: initial)
+            },
+            save: save,
+            isSafeToRestore: { windowOperationsAreIdle && isTrusted },
+            frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+            resolve: { id -> FocusWindow? in
+                guard let scene = scene(), let window = windows.resolve(id, in: scene),
+                      !WindowOperations.hasDialog(in: id.processID, targetWindow: window.handle.element) else { return nil }
+                return window.handle
+            },
+            focus: { target in
+                // Keep the generated AX focus event from triggering a group switch.
+                focus.cancelExpectedFocus(operationID: Self.namingFocusOperationID)
+                focus.expectFocus(on: target, operationID: Self.namingFocusOperationID)
+                _ = WindowOperations.focus(target.element)
+            }
+        )
+    }
+
+    private func verifiedDocumentBeforeNaming() -> WindowID? {
+        guard let handle = focus.currentFocusedWindow(), let scene = scene(),
+              let document = windows.verify(handle, in: scene),
+              !WindowOperations.hasDialog(in: document.id.processID),
+              focus.currentFocusedWindow() == handle else { return nil }
+        return document.id
     }
 
     func create(_ name: String) {
