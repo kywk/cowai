@@ -20,11 +20,13 @@ private final class CowaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "cowai") {
-            image.isTemplate = true
-            item.button?.image = image
-        } else {
-            item.button?.title = "cowai"
+        let image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "cowai")
+        image?.isTemplate = true
+        item.button?.image = image ?? NSImage(named: NSImage.actionTemplateName)
+        item.button?.imagePosition = .imageLeading
+        item.button?.title = coordinator.currentGroupName ?? ""
+        coordinator.onCurrentGroupNameChange = { [weak button = item.button] name in
+            button?.title = name ?? ""
         }
         item.button?.setAccessibilityLabel("cowai")
         item.button?.setAccessibilityIdentifier("CowaiStatusItem")
@@ -58,6 +60,7 @@ private final class CowaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
         GroupMenu.populate(menu, groups: Array(app.model.groups.values), active: app.model.activeGroupID,
                            windowGroup: group, windowAvailable: focused != nil, canSwitch: app.isTrusted,
                            create: { app.create($0) }, rename: { app.rename($0, to: $1) },
+                           delete: { app.delete($0) },
                            assign: { if let focused { app.assign(focused.id, to: $0) } },
                            remove: { if let focused { app.remove(focused.id) } },
                            select: { app.select($0, from: handle) }) { group, actions in

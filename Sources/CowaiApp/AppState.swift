@@ -11,6 +11,8 @@ struct AppState: Codable {
     var version = 1
     var experimentalSpaces = false
     var groups: [Group] = []
+    // Keep stale recovery snapshots from bringing back deleted groups.
+    var deletedGroupIDs: Set<String>? = nil
 }
 
 struct AppStateStore {

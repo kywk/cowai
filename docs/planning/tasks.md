@@ -33,3 +33,21 @@
 | t1k · GPT-6.2-sol max | task/native-focus · 焦點協調器、Tools/Acceptance 的 Wave 1 driver 與 SafariFixtures、devlog/native-focus.md | A1 成員、A2 雙向輸入與窗框、A3 提示框按另一組快捷鍵仍可輸入送出。核對既有 Safari 身分。 |
 | t1m · GPT-6.2-sol max | task/native-spaces · Tools/Acceptance/Wave2、devlog/native-spaces.md | A4 兩桌面配置、三次往返及重排還原，A5 AppKit 與 Safari 原生拖離，外接可用時合驗 A5/A6。 |
 | PM | feature/status-item-acceptance · 派工、整合與驗收紀錄 | 單一桌面操作權；核對 Finder 狀態項目、各 wave、套件測試、建置與簽章。 |
+
+## 群組辨識與復原增量任務
+
+本輪由 Herdr 管理 GPT-6.2-Sol（max）worker。實機測試共用一個桌面操作時段，同時只由一人操作。
+
+| 任務 | 負責角色與修改範圍 | 前置與交付 |
+|---|---|---|
+| T7 入口對照 | 實機 QA；Tools/Acceptance、docs/tracking/devlog | 先完成 A1 fixture；交付逐入口事件、選中視窗、伴隨窗與文字落點。記錄兩產品版本與啟動方式，標明專用切換器可用性。 |
+| T8 群組名稱 | App 整合；Sources/CowaiApp 與對應測試 | 依 R7 更新既有狀態項目。交付名稱同步及空狀態測試，與 QA 合驗 A7。 |
+| T9 焦點回歸 | 焦點協調；CowaiFocus、CowaiCore 與對應測試 | 依 T7 的 cowai 事件建立回播；只在重現 R2／R3 偏差時修正。交付快速回切與對話框結果，搭配 T8 核對 A2a、A3a。 |
+| T10 顯示器復原 | 復原；CowaiRecovery 與對應測試 | 可與 T8 平行。交付 R6 雙組拔插回播與窗框預期值，由實機 QA 接手 A6a。 |
+| T11 整合 | PM 與實機 QA；docs/tracking/integration.md、devlog | 整合 T8–T10，執行套件測試、app 打包與受影響實機案例。逐項記錄 PASS／FAIL／NOT_RUN、重現步驟及下一位負責角色；依 T7 提出選窗介面決策。 |
+
+Wave 1 已認領：T7 由 t1q（task/group-entry）負責，T8 由 t1r（task/group-name）負責，T10 由 t1s（task/group-recovery）負責。T7 持有本輪唯一桌面操作時段。
+
+Wave 2 自 `acc0ac5` 分工：T9 由 t1t（task/group-focus）檢查未完成切換後的明確焦點；A7 刪除入口由 t1v（task/group-delete）補齊，涵蓋成員保留、快捷鍵及重啟資料。T11 由 PM 負責最終合併、測試及證據彙整。
+
+交付狀態：T7 已交付基線及阻塞紀錄，雙產品對照待實機。T8、T9 和 A7 刪除入口已整合並通過回播；Finder 實機待驗。T10 已修復漏採樣並通過兩種回播；實體拔插待驗。T11 完成套件、建置與簽章驗證，實機缺口及接手條件見[整合驗收](../tracking/integration.md)。

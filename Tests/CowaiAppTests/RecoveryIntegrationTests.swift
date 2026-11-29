@@ -55,6 +55,135 @@ struct RecoveryIntegrationTests {
         #expect(try store.load()?.groups.first?.layouts == [original, captured])
     }
 
+    @Test(arguments: [false, true])
+    func twoGroupUnplugSwitchReconnect(missSafariBBeforeUnplug: Bool) throws {
+        let store = temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
+        let desktop = UUID()
+        let external = RecoveryLocation.desktop(space: desktop, display: UUID())
+        let builtIn = RecoveryLocation.desktop(space: desktop, display: UUID())
+        let externalArea = CGRect(x: -1600, y: -96, width: 1600, height: 1200)
+        let space = SpaceID("1")
+        typealias Display = (site: RecoveryLocation, live: LayoutLocation, workArea: CGRect)
+        let unplugged: [Display] = [(builtIn, .init(spaceID: space, displayID: DisplayID(builtIn.displayID)), area)]
+        let connected: [Display] = unplugged + [
+            (external, .init(spaceID: space, displayID: DisplayID(external.displayID)), externalArea)
+        ]
+
+        typealias Member = (id: WindowID, saved: SavedMember, original: CGRect, fallback: CGRect)
+        let safariA: Member = (
+            .init(processID: 42, token: "safari-a"), .init(identity: .init(appID: "com.apple.Safari", documentID: "file:///a")),
+            CGRect(x: -1600, y: -96, width: 960, height: 1200), CGRect(x: 0, y: 24, width: 480, height: 600)
+        )
+        let safariB: Member = (
+            .init(processID: 42, token: "safari-b"), .init(identity: .init(appID: "com.apple.Safari", documentID: "file:///b")),
+            CGRect(x: -1600, y: 624, width: 1600, height: 480), CGRect(x: 0, y: 384, width: 800, height: 240)
+        )
+        let editor: Member = (
+            .init(processID: 67, token: "editor"), .init(identity: .init(appID: "example.editor", documentID: "file:///editor")),
+            CGRect(x: -640, y: -96, width: 640, height: 1200), CGRect(x: 480, y: 24, width: 320, height: 600)
+        )
+        let notes: Member = (
+            .init(processID: 84, token: "notes"), .init(identity: .init(appID: "com.apple.Notes", documentID: "file:///notes")),
+            CGRect(x: -1600, y: -96, width: 1600, height: 720), CGRect(x: 0, y: 24, width: 800, height: 360)
+        )
+        let members = [safariA, editor, safariB, notes]
+        let originalA = [safariA.id: safariA.original, editor.id: editor.original]
+        let originalB = [safariB.id: safariB.original, notes.id: notes.original]
+        let original = Dictionary(uniqueKeysWithValues: members.map { ($0.id, $0.original) })
+        let fallback = Dictionary(uniqueKeysWithValues: members.map { ($0.id, $0.fallback) })
+
+        func savedGroup(_ id: String, _ first: Member, _ second: Member,
+                        direction: SavedSplitTree.Direction, ratio: Double) -> SavedGroup {
+            let placements = [first, second].map { SavedPlacement(memberID: $0.saved.id, frame: $0.original) }
+            let tree = SavedSplitTree.split(direction: direction, ratio: ratio,
+                                            first: .pane(first.saved.id), second: .pane(second.saved.id))
+            let layout = SavedLayout(location: external.placementLocation, visibleFrame: externalArea,
+                                     placements: placements, splitTree: tree)
+            return SavedGroup(id: id, name: id, members: [first.saved, second.saved], layouts: [layout])
+        }
+        let a = savedGroup("A", safariA, editor, direction: .leftRight, ratio: 0.6)
+        let b = savedGroup("B", safariB, notes, direction: .topBottom, ratio: 0.4)
+        try store.save(RecoveryState(groups: [a, b]))
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let coordinator = CowaiCoordinator(store: AppStateStore(defaults: defaults), recoveryStore: store)
+        let windows = Dictionary(uniqueKeysWithValues: members.map { ($0.id, ObservedRecoveryWindow(identity: $0.saved.identity)) })
+        coordinator.recovery.reconcile(RecoveryCensus(windows: windows))
+        let bindings = coordinator.recovery.rebinder.bindings
+        #expect(bindings == Dictionary(uniqueKeysWithValues: members.map { ($0.saved.id, $0.id) }))
+        for group in [a, b] {
+            for member in group.members {
+                try coordinator.model.assign(#require(bindings[member.id]), to: GroupID(group.id))
+            }
+        }
+
+        var frames = original
+        var unavailable: Set<WindowID> = []
+        func display(containing id: WindowID, in displays: [Display]) -> Display? {
+            guard let frame = frames[id], !unavailable.contains(id) else { return nil }
+            return displays.first { $0.workArea.contains(frame) }
+        }
+        func recover(in displays: [Display]) {
+            let active = Dictionary(uniqueKeysWithValues: displays.map { ($0.site.displayID, $0.site) })
+            let areas = Dictionary(uniqueKeysWithValues: displays.map { ($0.site.displayID, $0.workArea) })
+            let topology = RecoveryTopology(visibleFrames: areas, primaryDisplayID: builtIn.displayID)
+            coordinator.restoreRecoveryFrames(connected: Set(active.keys), active: active, topology: topology,
+                                              canPlace: true, locationOf: { display(containing: $0, in: displays)?.site },
+                                              place: { placement, id, _, _ in
+                guard !unavailable.contains(id) else { return false }
+                frames[id] = placement.frame
+                return true
+            })
+            coordinator.installRecoveredLayouts(in: displays)
+        }
+        func recall(_ group: SavedGroup, safari: Member, companion: Member, in displays: [Display],
+                    at now: UInt64) -> [WindowID: CGRect] {
+            var observations: [WindowID: WindowObservation] = [:]
+            for id in frames.keys {
+                guard let location = display(containing: id, in: displays)?.live else { continue }
+                observations[id] = WindowObservation(spaceID: location.spaceID, displayID: location.displayID)
+            }
+            coordinator.model.handle(.workspaceChanged(WorkspaceSnapshot(activeSpaceID: space, windows: observations)), at: now)
+            let id = GroupID(group.id)
+            guard let plan = coordinator.model.handle(.shortcut(id), at: now) else {
+                Issue.record("Missing recall plan for group \(group.id)")
+                return [:]
+            }
+            #expect(plan.windowsToRaise == [companion.id, safari.id])
+            #expect(plan.focusTarget == safari.id)
+            coordinator.model.handle(.completed(plan.id, focusedWindow: safari.id), at: now + 1)
+            #expect(coordinator.model.activeGroupID == id)
+            coordinator.recordRecoveryFocus(safari.id, in: id)
+            return Dictionary(uniqueKeysWithValues: displays.flatMap { display in
+                plan.layouts[display.live.displayID].map { GroupLayoutGeometry.placements($0, in: display.workArea) } ?? []
+            })
+        }
+
+        recover(in: connected)
+        #expect(recall(a, safari: safariA, companion: editor, in: connected, at: 1) == originalA)
+        if missSafariBBeforeUnplug {
+            // A connected sample cannot resolve Safari B, although its recovery binding still exists.
+            unavailable = [safariB.id]
+            recover(in: connected)
+            unavailable = []
+        }
+
+        // Simulate macOS relocating the windows before recovery observes the unplug.
+        frames = fallback.mapValues { $0.insetBy(dx: 30, dy: 20) }
+        recover(in: unplugged)
+        #expect(frames == fallback)
+        #expect(frames.values.allSatisfy { area.contains($0) })
+        #expect(recall(b, safari: safariB, companion: notes, in: unplugged, at: 3).isEmpty)
+        recover(in: unplugged)
+        #expect(try store.load()?.groups.map(\.layouts) == [a.layouts, b.layouts])
+
+        recover(in: connected)
+        #expect(frames == original)
+        #expect(recall(a, safari: safariA, companion: editor, in: connected, at: 5) == originalA)
+        #expect(recall(b, safari: safariB, companion: notes, in: connected, at: 7) == originalB)
+        #expect(try store.load()?.groups.map(\.layouts) == [a.layouts, b.layouts])
+    }
+
     @Test func appOnlyRecoveryWaitsForASettledSingletonAndKeepsAmbiguityExplicit() throws {
         let store = temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }

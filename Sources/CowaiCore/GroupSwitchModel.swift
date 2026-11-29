@@ -20,7 +20,7 @@ public struct GroupSwitchModel {
     public private(set) var groups: [GroupID: WindowGroup] = [:]
     public private(set) var workspace = WorkspaceSnapshot(activeSpaceID: nil, windows: [:])
 
-    /// The selected group. The executor reports actual focus through `.completed`.
+    /// The last group whose switch finished with focus confirmed on its target.
     public private(set) var activeGroupID: GroupID?
     public private(set) var pendingSwitch: SwitchPlan?
 
@@ -38,7 +38,7 @@ public struct GroupSwitchModel {
     /// A click on an already-focused window can be the only signal of an explicit selection.
     public func needsClickConfirmation(for window: WindowID) -> Bool {
         guard let group = group(containing: window) else { return false }
-        return group != activeGroupID || pendingSwitch.map { $0.focusTarget != window } == true
+        return pendingSwitch.map { $0.focusTarget != window } ?? (group != activeGroupID)
     }
 
     public mutating func createGroup(_ id: GroupID, name: String) throws {
@@ -49,6 +49,12 @@ public struct GroupSwitchModel {
     public mutating func renameGroup(_ id: GroupID, to name: String) throws {
         guard groups[id] != nil else { throw GroupModelError.unknownGroup(id) }
         groups[id]?.name = name
+    }
+
+    public mutating func deleteGroup(_ id: GroupID) {
+        guard groups.removeValue(forKey: id) != nil else { return }
+        if activeGroupID == id { activeGroupID = nil }
+        if pendingSwitch?.groupID == id { pendingSwitch = nil }
     }
 
     /// Restore shortcut preference without treating a recovered window as a user focus event.
@@ -138,6 +144,7 @@ public struct GroupSwitchModel {
             guard let plan = pendingSwitch, plan.id == id else { return nil }
             pendingSwitch = nil
             if focusedWindow == plan.focusTarget {
+                activeGroupID = plan.groupID
                 recordFocus(plan.focusTarget, in: plan.groupID)
             }
         }
@@ -183,7 +190,6 @@ public struct GroupSwitchModel {
     private mutating func beginSwitch(
         to group: WindowGroup, in spaceID: SpaceID, focusing target: WindowID, at now: UInt64
     ) -> SwitchPlan? {
-        activeGroupID = group.id
         let deadline = now + min(switchTimeoutMilliseconds, UInt64.max - now)
         guard deadline > now else { return nil }
 

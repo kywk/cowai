@@ -11,7 +11,11 @@ final class CowaiCoordinator {
     private let store: AppStateStore
     let recovery: CoordinatorRecovery
     private(set) var state: AppState
-    var model = GroupSwitchModel()
+    var model = GroupSwitchModel() {
+        didSet { updateCurrentGroupName() }
+    }
+    private(set) var currentGroupName: String?
+    var onCurrentGroupNameChange: ((String?) -> Void)?
     let windows = VisibleWindows()
     var feedback: String?
     private(set) var spaceStatus: SpaceSnapshot.Status = .publicOnly
@@ -50,6 +54,7 @@ final class CowaiCoordinator {
         self.store = store
         recovery = CoordinatorRecovery(store: recoveryStore ?? CoordinatorRecovery.defaultStore)
         state = store.load()
+        recovery.deleteGroups(state.deletedGroupIDs ?? [])
         for group in recovery.saved?.groups ?? [] where !state.groups.contains(where: { $0.id == group.id }) {
             state.groups.append(AppState.Group(id: group.id, name: group.name, shortcut: nil))
         }
@@ -182,6 +187,30 @@ final class CowaiCoordinator {
         state.groups[index].name = name
         store.save(state)
         recordRecoveryGroups()
+    }
+
+    func delete(_ id: GroupID) {
+        guard let group = model.groups[id] else { return }
+        state.groups.removeAll { $0.id == id.rawValue }
+        state.deletedGroupIDs = (state.deletedGroupIDs ?? []).union([id.rawValue])
+        store.save(state)
+
+        recovery.excludedAutomaticWindows.formUnion(group.members)
+        recovery.deleteGroups([id.rawValue])
+        model.deleteGroup(id)
+        if let executingID, model.pendingSwitch?.id != executingID { stopExecution() }
+        if let unsettledFocus, let window = windows.registeredID(for: unsettledFocus), group.members.contains(window) {
+            self.unsettledFocus = nil
+        }
+        feedback = nil
+        refreshGroupKeys()
+    }
+
+    private func updateCurrentGroupName() {
+        let name = model.activeGroupID.flatMap { model.groups[$0]?.name }
+        guard name != currentGroupName else { return }
+        currentGroupName = name
+        onCurrentGroupNameChange?(name)
     }
 
     func setShortcut(_ slot: Int?, for id: GroupID) {
@@ -397,9 +426,21 @@ final class CowaiCoordinator {
                          initialFocus: FocusWindow?) async {
         var allowedFocus: Set<FocusWindow> = Set([initialFocus].compactMap { $0 })
         var partial = false
+        var focusedTarget: LiveWindow?
         defer {
             if executingID == plan.id {
-                model.handle(.completed(plan.id, focusedWindow: nil), at: Self.now)
+                let now = Self.now
+                let confirmedTarget = model.isCurrent(plan.id, at: now) ? focusedTarget : nil
+                completeSwitch(plan.id, focusedWindow: confirmedTarget?.id, at: now)
+                if let target = confirmedTarget {
+                    recordRecoveryFocus(target.id, in: plan.groupID)
+                    observedFocus[target.handle] = now
+                    lastReplayedSpace = target.location?.spaceID
+                    feedback = partial ? "部分視窗無法完全套用配置" : nil
+                } else {
+                    focus.cancelExpectedFocus(operationID: plan.id.sequence)
+                    expectedActivation = nil
+                }
                 executingID = nil
                 executor = nil
                 initiatingFocus = nil
@@ -448,15 +489,15 @@ final class CowaiCoordinator {
         for _ in 0..<12 {
             guard await Self.nextEvent(milliseconds: 25), current() else { return }
             if focus.currentFocusedWindow() == target.handle {
-                model.handle(.completed(plan.id, focusedWindow: target.id), at: Self.now)
-                recordRecoveryFocus(target.id, in: plan.groupID)
-                observedFocus[target.handle] = Self.now
-                lastReplayedSpace = target.location?.spaceID
-                feedback = partial ? "部分視窗無法完全套用配置" : nil
+                focusedTarget = target
                 return
             }
         }
         feedback = "無法確認輸入焦點已回到目標視窗"
+    }
+
+    func completeSwitch(_ id: SwitchID, focusedWindow: WindowID?, at now: UInt64) {
+        model.handle(.completed(id, focusedWindow: focusedWindow), at: now)
     }
 
     private static var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }
