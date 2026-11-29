@@ -44,7 +44,6 @@ private final class CowaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegat
     func menuNeedsUpdate(_ menu: NSMenu) {
         let app = coordinator
         app.refreshAccess()
-        app.refreshRecovery(applyFrames: false)
         let focused = app.currentWindow()
         let handle = focused?.handle ?? app.focusedHandle()
         let group = focused.flatMap { app.model.group(containing: $0.id) }

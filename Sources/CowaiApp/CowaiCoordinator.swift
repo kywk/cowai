@@ -32,7 +32,7 @@ final class CowaiCoordinator {
     private var unsettledFocus: FocusWindow?
     private var lastReplayedSpace: SpaceID?
     private var clickMonitor: Any?
-    private var terminationToken: NSObjectProtocol?
+    private var appLifecycleTokens: [NSObjectProtocol] = []
     private var executor: Task<Void, Never>?
     private var executingID: SwitchID?
     private var initiatingFocus: FocusWindow?
@@ -66,19 +66,7 @@ final class CowaiCoordinator {
         refreshAccess()
         refreshGroupKeys()
         registerTilingKeys()
-        let workspace = NSWorkspace.shared
-        terminationToken = workspace.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification,
-                                                                      object: workspace, queue: .main) { [weak self] note in
-            guard let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
-            else { return }
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.observedFocus = self.observedFocus.filter { $0.key.processIdentifier != pid }
-                let expired = self.windows.forget(processID: pid)
-                for id in expired { self.tiling.forgetWindow(id) }
-                self.recovery.excludedAutomaticWindows.subtract(expired)
-            }
-        }
+        observeApplicationLifecycle()
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
             MainActor.assumeIsolated {
                 // Global monitors receive events asynchronously. Use the click's original screen point.
@@ -86,19 +74,20 @@ final class CowaiCoordinator {
                 self?.confirmClickedWindow(at: point)
             }
         }
-        startRecovery()
+        recovery.startPolling { [weak self] in self?.refreshRecovery() }
     }
 
     func stop() {
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor); self.clickMonitor = nil }
-        stopRecovery()
+        recovery.stopPolling()
+        recovery.flush()
         stopExecution()
         tiling.stop()
         groupKeys.stop()
         focus.stop()
         spaceObserver.stop()
-        if let terminationToken { NSWorkspace.shared.notificationCenter.removeObserver(terminationToken) }
-        terminationToken = nil
+        for token in appLifecycleTokens { NSWorkspace.shared.notificationCenter.removeObserver(token) }
+        appLifecycleTokens.removeAll()
     }
 
     var isTrusted: Bool { FocusObserver.isAccessibilityTrusted() }
@@ -116,6 +105,7 @@ final class CowaiCoordinator {
     func refreshAccess() {
         guard isTrusted else {
             focus.stop()
+            recovery.invalidateCensus()
             if dragMonitoring { tiling.stopDragMonitoring() }
             dragMonitoring = false
             return
@@ -123,6 +113,7 @@ final class CowaiCoordinator {
         if !focus.isRunning {
             try? focus.start()
             lastUserWindow = focus.currentFocusedWindow() ?? lastUserWindow
+            recovery.requestPoll()
         }
         retryDragMonitoring()
     }
@@ -149,6 +140,7 @@ final class CowaiCoordinator {
         unsettledFocus = nil
         invalidateWorkspace()
         observeSpaces()
+        recovery.requestPoll()
     }
 
     func scene() -> DesktopScene? {
@@ -281,12 +273,39 @@ final class CowaiCoordinator {
             case .activeSpaceChanged, .displayConfigurationChanged:
                 self.invalidateWorkspace()
             case .settled:
-                self.refreshRecovery()
+                self.recovery.refreshAfterDesktopSettles()
                 let pending = self.unsettledFocus
                 self.unsettledFocus = nil
                 if let pending { self.userFocused(pending) }
             }
         }
+    }
+
+    private func observeApplicationLifecycle() {
+        let workspace = NSWorkspace.shared
+        appLifecycleTokens = [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification]
+            .map { name in
+                workspace.notificationCenter.addObserver(forName: name, object: workspace, queue: .main) { [weak self] note in
+                    guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if name == NSWorkspace.didTerminateApplicationNotification {
+                            self.applicationTerminated(app)
+                        } else if let appID = app.bundleIdentifier {
+                            self.recovery.requestPoll(for: appID)
+                        }
+                    }
+                }
+            }
+    }
+
+    private func applicationTerminated(_ app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        observedFocus = observedFocus.filter { $0.key.processIdentifier != pid }
+        let expired = windows.forget(processID: pid)
+        for id in expired { tiling.forgetWindow(id) }
+        recovery.excludedAutomaticWindows.subtract(expired)
+        if let appID = app.bundleIdentifier { recovery.applicationTerminated(pid, appID: appID) }
     }
 
     private func refreshGroupKeys() { groupKeys.update(Set(state.groups.compactMap(\.shortcut))) }
@@ -307,6 +326,10 @@ final class CowaiCoordinator {
                Self.now < expectedActivation.expires { return }
             if let initiatingFocus, app.processIdentifier == initiatingFocus.processIdentifier,
                focus.currentFocusedWindow() == initiatingFocus { return }
+            if let appID = app.bundleIdentifier,
+               recovery.rebinder.unresolved.contains(where: { $0.member.identity.appID == appID }) {
+                recovery.requestPoll(for: appID)
+            }
             unsettledFocus = nil
             cancelSwitch(as: .applicationActivated)
         case .windowFocused(let window):
@@ -518,6 +541,7 @@ final class CowaiCoordinator {
     private func invalidateWorkspace() {
         cancelSwitch(as: .unresolved)
         tiling.cancelDrag()
+        recovery.invalidateCensus()
     }
 
     private func clearWorkspace() {
