@@ -129,10 +129,11 @@ struct RecoveryIntegrationTests {
             let topology = RecoveryTopology(visibleFrames: areas, primaryDisplayID: builtIn.displayID)
             coordinator.restoreRecoveryFrames(connected: Set(active.keys), active: active, topology: topology,
                                               canPlace: true, locationOf: { display(containing: $0, in: displays)?.site },
-                                              place: { placement, id, _, _ in
-                guard !unavailable.contains(id) else { return false }
+                                              place: { placement, id, _, destination, allowWrite in
+                guard allowWrite, !unavailable.contains(id) else { return nil }
                 frames[id] = placement.frame
-                return true
+                let actual = RecoveryWindowFrame(location: destination, frame: placement.frame, minimumSize: .zero)
+                return RecoveryFrameResult(actual: actual, attemptedWrite: true)
             })
             coordinator.installRecoveredLayouts(in: displays)
         }
@@ -182,6 +183,85 @@ struct RecoveryIntegrationTests {
         #expect(recall(a, safari: safariA, companion: editor, in: connected, at: 5) == originalA)
         #expect(recall(b, safari: safariB, companion: notes, in: connected, at: 7) == originalB)
         #expect(try store.load()?.groups.map(\.layouts) == [a.layouts, b.layouts])
+    }
+
+    @Test func partialResizeRetriesAcrossTopologyChanges() throws {
+        let store = temporaryStore()
+        defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
+        let desktop = UUID()
+        let builtIn = RecoveryLocation.desktop(space: desktop, display: UUID())
+        let external = RecoveryLocation.desktop(space: desktop, display: UUID())
+        let externalArea = CGRect(x: 800, y: 24, width: 1600, height: 1200)
+        let original = CGRect(x: 1600, y: 224, width: 800, height: 600)
+        let member = SavedMember(identity: .init(appID: "example.editor", documentID: "file:///work"))
+        let layout = SavedLayout(location: external.placementLocation, visibleFrame: externalArea,
+                                 placements: [.init(memberID: member.id, frame: original)])
+        let group = SavedGroup(id: groupID.rawValue, name: "Work", members: [member], layouts: [layout])
+        try store.save(RecoveryState(groups: [group]))
+
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let coordinator = CowaiCoordinator(store: AppStateStore(defaults: defaults), recoveryStore: store)
+        let window = WindowID(processID: 42, token: "editor")
+        coordinator.recovery.reconcile(RecoveryCensus(windows: [window: .init(identity: member.identity)]))
+        let key = CoordinatorRecovery.PlacementKey(layout: .init(group: groupID, location: external), memberID: member.id)
+
+        let unplugged = [builtIn.displayID: area]
+        let connected = [builtIn.displayID: area, external.displayID: externalArea]
+        var location = external
+        var frame = original
+        var minimumSize = CGSize.zero
+        var writes = 0
+        func recover(in areas: [String: CGRect], resize: (CGRect) -> CGRect = { $0 }) {
+            let sites = [builtIn, external].filter { areas[$0.displayID] != nil }
+            let topology = RecoveryTopology(visibleFrames: areas, primaryDisplayID: builtIn.displayID)
+            coordinator.restoreRecoveryFrames(connected: Set(areas.keys),
+                                              active: Dictionary(uniqueKeysWithValues: sites.map { ($0.displayID, $0) }),
+                                              topology: topology, canPlace: true, locationOf: { _ in location },
+                                              place: { placement, _, _, destination, allowWrite in
+                let didWrite = allowWrite && (location != destination || frame != placement.frame)
+                if didWrite {
+                    writes += 1
+                    location = destination
+                    frame = resize(placement.frame)
+                }
+                let actual = RecoveryWindowFrame(location: location, frame: frame, minimumSize: minimumSize)
+                return RecoveryFrameResult(actual: actual, attemptedWrite: didWrite)
+            })
+        }
+        func resizeHeightOnly(_ requested: CGRect) -> CGRect {
+            CGRect(x: requested.minX, y: requested.minY, width: frame.width, height: requested.height)
+        }
+
+        recover(in: connected)
+        #expect(coordinator.recovery.restored[key] == window)
+
+        location = builtIn
+        frame = CGRect(x: 460, y: 170, width: 340, height: 250)
+        recover(in: unplugged, resize: resizeHeightOnly)
+        #expect(writes == 1)
+        #expect(frame == CGRect(x: 400, y: 124, width: 340, height: 300))
+        try #require(coordinator.recovery.displaced[member.id]?.fallback == nil)
+
+        minimumSize = CGSize(width: 500, height: 0)
+        let attainable = CGRect(x: 300, y: 124, width: 500, height: 300)
+        recover(in: unplugged) { _ in attainable }
+        #expect(writes == 2)
+        #expect(frame == attainable)
+        #expect(coordinator.recovery.displaced[member.id]?.fallback == builtIn)
+
+        for _ in 0..<8 { recover(in: connected, resize: resizeHeightOnly) }
+        #expect(writes == 5)
+        #expect(location == external)
+        #expect(frame != original)
+        #expect(coordinator.recovery.restored[key] == nil)
+        #expect(coordinator.recovery.displaced[member.id] != nil)
+
+        // The home request is unchanged when only the other display's work area changes.
+        recover(in: [builtIn.displayID: area.insetBy(dx: 0, dy: 10), external.displayID: externalArea])
+        #expect(writes == 6)
+        #expect(frame == original)
+        #expect(coordinator.recovery.restored[key] == window)
+        #expect(coordinator.recovery.displaced[member.id] == nil)
     }
 
     @Test func appOnlyRecoveryWaitsForASettledSingletonAndKeepsAmbiguityExplicit() throws {

@@ -68,7 +68,20 @@ final class CoordinatorRecovery {
         var fallback: RecoveryLocation?
     }
 
+    private struct DisplayTopology: Equatable {
+        let connected: Set<String>
+        let visibleFrames: [String: CGRect]
+        let primaryDisplayID: String?
+    }
+
+    private struct PlacementRequest: Equatable {
+        let windowID: WindowID
+        let destination: RecoveryLocation
+        let frame: CGRect
+    }
+
     private enum LoadError: Error { case invalidLocation }
+    private static let maximumPlacementAttempts = 3
 
     let store: RecoveryStore
     private(set) var saved: RecoveryState?
@@ -81,6 +94,8 @@ final class CoordinatorRecovery {
     var observedHomes: [UUID: Home] = [:]
     var displaced: [UUID: Displaced] = [:]
     var restored: [PlacementKey: WindowID] = [:]
+    private var placementTopology: DisplayTopology?
+    private var failedPlacements: [PlacementKey: (request: PlacementRequest, count: Int)] = [:]
     private var singletonWindows: [WindowID: TimeInterval] = [:]
     private var ambiguousApps: Set<String> = []
 
@@ -209,10 +224,36 @@ final class CoordinatorRecovery {
         return true
     }
 
+    func updatePlacementTopology(connected: Set<String>, topology: RecoveryTopology) {
+        let current = DisplayTopology(connected: connected, visibleFrames: topology.visibleFrames,
+                                      primaryDisplayID: topology.primaryDisplayID)
+        guard placementTopology != current else { return }
+        placementTopology = current
+        failedPlacements.removeAll()
+    }
+
+    func confirmPlacement(_ placement: RecoveryPlacement, at key: PlacementKey, for windowID: WindowID,
+                          from source: RecoveryLocation?, to destination: RecoveryLocation,
+                          topology: RecoveryTopology, place: RecoveryFramePlacer) -> Bool {
+        let request = PlacementRequest(windowID: windowID, destination: destination, frame: placement.frame)
+        let failures = failedPlacements[key].flatMap { $0.request == request ? $0.count : nil } ?? 0
+        guard let workArea = topology.visibleFrames[placement.displayID],
+              let result = place(placement, windowID, source, destination, failures < Self.maximumPlacementAttempts)
+        else { return false }
+
+        if result.actual?.matches(placement.frame, at: destination, in: workArea) == true {
+            failedPlacements.removeValue(forKey: key)
+            return true
+        }
+        if result.attemptedWrite { failedPlacements[key] = (request, failures + 1) }
+        return false
+    }
+
     func forgetPlacement(of memberID: UUID) {
         observedHomes.removeValue(forKey: memberID)
         displaced.removeValue(forKey: memberID)
         restored = restored.filter { $0.key.memberID != memberID }
+        failedPlacements = failedPlacements.filter { $0.key.memberID != memberID }
     }
 }
 
