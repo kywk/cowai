@@ -1,4 +1,19 @@
-# 2026-11-28 整合驗收
+# 整合驗收
+
+## 2026-11-29 群組回饋與復原
+
+由本機 develop `9adf973` 開始。Wave 1 整合點 `acc0ac5` 的名稱回饋與雙組拔插回播共 6 項通過。Wave 2 整合點 `c43413d` 合併刪除群組與焦點確認；最後以同一版本執行完整驗證。
+
+| 驗證 | 結果 |
+|---|---|
+| 完整套件、release 與簽章 | PASS。scripts/test.sh 共 43/43（7＋8＋9＋19），scripts/build-app.sh 與 codesign --verify --deep --strict 通過。隔離驗收工具準備成功。 |
+| T8／T9 群組名稱與焦點 | 回播 PASS。同程序的 B 文件切換受阻時保留 A；再次明確選 B 可帶起該組。快速回切、過期回報、對話框及改名有定向測試。[焦點修正與重現](devlog/group-focus.md) |
+| A7 刪除與重啟 | 協調器與儲存測試 PASS，包括清除目前組、處理未完成切換及寫入失敗後重啟。Finder 實機 NOT_RUN。 |
+| A1–A3、A2a、A3a、A7 實機 | 最終 Finder driver run `09CED383`。macOS 27.2.1、1 台顯示器、AX=true、postEvents=true，桌面鎖定，A1–A3 在建立 fixture 前退出 2，cleanup PASS。A2a、A3a、A7 缺實機操作與讀值。 |
+| T10／A6a 復原 | 兩種回播 PASS，包括拔除前遺漏一次已綁定視窗。實體 A6a NOT_RUN，system_profiler 只有內建 Retina 顯示器。[窗框與重現方式](devlog/2026-11-29-t10-group-recovery.md) |
+| T7 專用選窗評估 | 常用安裝位置未找到 BetterStage；本輪欠缺雙產品實機對照，保留選窗介面決策。[逐入口證據與重跑步驟](devlog/group-entry.md) |
+
+PM 留存測試、建置、實機與 T7/T9 診斷日誌於本機暫存目錄 `/private/tmp/cowai-group-feedback-evidence`。後續 QA 在解鎖桌面依[驗收指南](../guides/acceptance.md)重做雙 Safari 與 A7；有延伸顯示器時補 A6a。
 
 ## 本輪原生狀態列驗收
 
