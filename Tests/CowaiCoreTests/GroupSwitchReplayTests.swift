@@ -83,7 +83,7 @@ struct GroupSwitchReplayTests {
         #expect(model.handle(.focus(.window(editor), origin: .executor(lastA.id)), at: 7) == nil)
         model.handle(.completed(planB.id, focusedWindow: safariB.id), at: 8)
         #expect(model.pendingSwitch == lastA)
-        #expect(model.activeGroupID == a)
+        #expect(model.activeGroupID == nil)
         #expect(model.groups[a]?.recentMembers == [safariA.id])
 
         model.handle(.completed(lastA.id, focusedWindow: safariA.id), at: 9)
@@ -110,7 +110,7 @@ struct GroupSwitchReplayTests {
 
         #expect(model.handle(.focus(.dialog, origin: .user), at: 5) == nil)
         #expect(model.pendingSwitch == nil)
-        #expect(model.activeGroupID == a)
+        #expect(model.activeGroupID == nil)
         #expect(!model.canPerform(.focus(editor), for: second.id, at: 5))
 
         let recallCandidate = model.handle(.shortcut(b), at: 6)
@@ -119,7 +119,7 @@ struct GroupSwitchReplayTests {
         #expect(model.handle(.focus(.applicationActivated, origin: .user), at: 7) == nil)
         #expect(model.handle(.focus(.unresolved, origin: .unknown), at: 8) == nil)
         #expect(!model.isCurrent(recall.id, at: 8))
-        #expect(model.activeGroupID == b)
+        #expect(model.activeGroupID == nil)
     }
 
     @Test func testClickOnAlreadyFocusedCompanionSupersedesAGroupShortcut() throws {
@@ -221,7 +221,7 @@ struct GroupSwitchReplayTests {
         #expect(!model.isCurrent(first.id, at: 3))
         #expect(model.handle(.shortcut(a), at: 4) == nil)
         #expect(model.handle(.focus(.window(safariB.id), origin: .user), at: 5) == nil)
-        #expect(model.activeGroupID == a)
+        #expect(model.activeGroupID == nil)
 
         model.handle(.workspaceChanged(WorkspaceSnapshot(activeSpaceID: desk2, windows: windows)), at: 6)
         let secondCandidate = model.handle(.shortcut(a), at: 7)

@@ -151,8 +151,8 @@ struct RecoveryIntegrationTests {
             }
             #expect(plan.windowsToRaise == [companion.id, safari.id])
             #expect(plan.focusTarget == safari.id)
-            #expect(coordinator.model.activeGroupID == id)
             coordinator.model.handle(.completed(plan.id, focusedWindow: safari.id), at: now + 1)
+            #expect(coordinator.model.activeGroupID == id)
             coordinator.recordRecoveryFocus(safari.id, in: id)
             return Dictionary(uniqueKeysWithValues: displays.flatMap { display in
                 plan.layouts[display.live.displayID].map { GroupLayoutGeometry.placements($0, in: display.workArea) } ?? []

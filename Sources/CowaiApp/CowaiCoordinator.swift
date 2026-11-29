@@ -16,8 +16,6 @@ final class CowaiCoordinator {
     }
     private(set) var currentGroupName: String?
     var onCurrentGroupNameChange: ((String?) -> Void)?
-    // The status item follows the last switch that confirmed focus on its target.
-    private var confirmedGroupID: GroupID?
     let windows = VisibleWindows()
     var feedback: String?
     private(set) var spaceStatus: SpaceSnapshot.Status = .publicOnly
@@ -209,9 +207,7 @@ final class CowaiCoordinator {
     }
 
     private func updateCurrentGroupName() {
-        let group = confirmedGroupID.flatMap { model.groups[$0] }
-        confirmedGroupID = group?.id
-        let name = group?.name
+        let name = model.activeGroupID.flatMap { model.groups[$0]?.name }
         guard name != currentGroupName else { return }
         currentGroupName = name
         onCurrentGroupNameChange?(name)
@@ -430,9 +426,21 @@ final class CowaiCoordinator {
                          initialFocus: FocusWindow?) async {
         var allowedFocus: Set<FocusWindow> = Set([initialFocus].compactMap { $0 })
         var partial = false
+        var focusedTarget: LiveWindow?
         defer {
             if executingID == plan.id {
-                completeSwitch(plan.id, focusedWindow: nil, at: Self.now)
+                let now = Self.now
+                let confirmedTarget = model.isCurrent(plan.id, at: now) ? focusedTarget : nil
+                completeSwitch(plan.id, focusedWindow: confirmedTarget?.id, at: now)
+                if let target = confirmedTarget {
+                    recordRecoveryFocus(target.id, in: plan.groupID)
+                    observedFocus[target.handle] = now
+                    lastReplayedSpace = target.location?.spaceID
+                    feedback = partial ? "部分視窗無法完全套用配置" : nil
+                } else {
+                    focus.cancelExpectedFocus(operationID: plan.id.sequence)
+                    expectedActivation = nil
+                }
                 executingID = nil
                 executor = nil
                 initiatingFocus = nil
@@ -481,11 +489,7 @@ final class CowaiCoordinator {
         for _ in 0..<12 {
             guard await Self.nextEvent(milliseconds: 25), current() else { return }
             if focus.currentFocusedWindow() == target.handle {
-                completeSwitch(plan.id, focusedWindow: target.id, at: Self.now)
-                recordRecoveryFocus(target.id, in: plan.groupID)
-                observedFocus[target.handle] = Self.now
-                lastReplayedSpace = target.location?.spaceID
-                feedback = partial ? "部分視窗無法完全套用配置" : nil
+                focusedTarget = target
                 return
             }
         }
@@ -493,11 +497,7 @@ final class CowaiCoordinator {
     }
 
     func completeSwitch(_ id: SwitchID, focusedWindow: WindowID?, at now: UInt64) {
-        let plan = model.isCurrent(id, at: now) ? model.pendingSwitch : nil
         model.handle(.completed(id, focusedWindow: focusedWindow), at: now)
-        guard let plan, plan.focusTarget == focusedWindow else { return }
-        confirmedGroupID = plan.groupID
-        updateCurrentGroupName()
     }
 
     private static var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }
