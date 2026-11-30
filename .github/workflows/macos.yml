@@ -28,8 +28,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-              echo "Expected a tag such as v1.2.3" >&2
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Expected a tag such as v1.2.3 or v0.1.0-alpha" >&2
               exit 1
             fi
             export COWWAI_VERSION="${BASH_REMATCH[1]}"
@@ -62,7 +62,7 @@ jobs:
         with:
           name: cowwai-macOS-arm64
           path: dist
-      - name: Deliver verified assets to a draft release
+      - name: Deliver verified assets to GitHub Release
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,9 +71,15 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check SHA256SUMS
-          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
+          prerelease_flag=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            prerelease_flag+=(--prerelease)
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)
             [[ "$draft" == true ]] || { echo "Release already published" >&2; exit 1; }
+            gh release edit "$RELEASE_TAG" --draft=false "${prerelease_flag[@]}"
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --title "cowwai $RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" --verify-tag "${prerelease_flag[@]}" --title "Cowwai $RELEASE_TAG" --generate-notes
           fi
           gh release upload "$RELEASE_TAG" cowwai-macOS-arm64.zip SHA256SUMS --clobber

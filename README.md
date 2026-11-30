@@ -46,4 +46,4 @@ cowwai 常駐 macOS 選單列，從圖示選單的「結束 cowwai」可退出�
 
 分支 push、目標為 main 或 develop 的 PR，以及手動執行都會在 macOS runner 執行 Swift 測試、建置 Apple Silicon release app，並解壓核對簽章。成功後可從 Actions 的 `cowwai-macOS-arm64` artifact 下載 ZIP 與 SHA256SUMS。
 
-推送 `vX.Y.Z` 標籤會使用該版本號打包，並將同一次測試通過的 ZIP 與 SHA-256 校驗檔交付至 GitHub Release 草稿。維護者確認資產後可在 Releases 發布。套件沿用 ad hoc 簽署，未經 Apple 公證；雙 Safari 與實體螢幕拔插仍依實機驗收指南執行。
+推送 `vX.Y.Z`（或 `vX.Y.Z-alpha` 等預發行）標籤會使用該版本號打包，並將同一次測試通過的 ZIP 與 SHA-256 校驗檔發布至 GitHub Release（含 `-` 後綴時自動標記為 Pre-release）。套件沿用 ad hoc 簽署，未經 Apple 公證；雙 Safari 與實體螢幕拔插仍依實機驗收指南執行。
