@@ -166,6 +166,18 @@ final class VisibleWindows {
         return expired
     }
 
+    func hasLiveMissingWindow(processID: pid_t, keeping handles: Set<FocusWindow>, elementsEmpty: Bool,
+                              liveQuartzWindows: () -> [pid_t: Set<CGWindowID>]?) -> Bool {
+        let missing = registrations.values.filter {
+            $0.identity.handle.processIdentifier == processID && !handles.contains($0.identity.handle)
+        }
+        guard !missing.isEmpty else { return false }
+        guard let quartzByPID = liveQuartzWindows() else { return true }
+        let liveNumbers = quartzByPID[processID] ?? []
+        if missing.contains(where: { $0.quartzNumber.map(liveNumbers.contains) ?? false }) { return true }
+        return elementsEmpty && !liveNumbers.isEmpty
+    }
+
     func recoveryID(for handle: FocusWindow, in app: NSRunningApplication, useWindowNumbers: Bool) -> WindowID {
         register(handle, launchDate: app.launchDate, number: useWindowNumbers ? windowNumbers?.number(for: handle.element) : nil)
     }

@@ -16,6 +16,13 @@ extension VisibleWindows {
         var census = RecoveryCensus()
         guard !bundleIDs.isEmpty else { return census }
         let primaryTop = NSScreen.screens.first?.frame.maxY
+        var cachedQuartz: [pid_t: Set<CGWindowID>]??
+        func liveQuartzWindows() -> [pid_t: Set<CGWindowID>]? {
+            if let cachedQuartz { return cachedQuartz }
+            let loaded = Self.allLayerZeroQuartzWindows()
+            cachedQuartz = loaded
+            return loaded
+        }
         for app in NSWorkspace.shared.runningApplications {
             guard let appID = app.bundleIdentifier, bundleIDs.contains(appID),
                   app.processIdentifier != getpid(), !app.isTerminated, app.activationPolicy == .regular else { continue }
@@ -40,10 +47,16 @@ extension VisibleWindows {
                         if let frame = observation.frame, let primaryTop {
                             census.positions[id] = CGPoint(x: frame.minX, y: primaryTop - frame.maxY)
                         }
+                    } else if registeredID(for: handle) != nil {
+                        complete = false
                     }
                 } catch {
                     complete = false
                 }
+            }
+            if complete, hasLiveMissingWindow(processID: pid, keeping: handles, elementsEmpty: elements.isEmpty,
+                                              liveQuartzWindows: liveQuartzWindows) {
+                complete = false
             }
             if complete {
                 census.expiredWindows += forgetMissing(processID: pid, keeping: handles)
@@ -52,6 +65,22 @@ extension VisibleWindows {
             }
         }
         return census
+    }
+
+    private static func allLayerZeroQuartzWindows() -> [pid_t: Set<CGWindowID>]? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]] else { return nil }
+        var byPID: [pid_t: Set<CGWindowID>] = [:]
+        for info in windows {
+            guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
+                  let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != getpid(),
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds), !frame.isEmpty else { continue }
+            byPID[pid, default: []].insert(number)
+        }
+        return byPID
     }
 
     func recoveryMetadata(for window: LiveWindow) -> ObservedRecoveryWindow? {

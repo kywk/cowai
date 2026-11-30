@@ -68,4 +68,35 @@ struct ObservedFocusTests {
         coordinator.recordUserFocus(handle, registeredID: member, at: 30)
         #expect(coordinator.windows.mostRecentlyFocused(in: [member]) == nil)
     }
+
+    @Test func detectsTransientEmptyAXWindowListWhenQuartzWindowRemainsLive() throws {
+        let windows = VisibleWindows()
+        let app = NSRunningApplication.current
+        let handle = try #require(FocusWindow(element: AXUIElementCreateApplication(92_000)))
+        let pid = handle.processIdentifier
+        _ = windows.recoveryID(for: handle, in: app, useWindowNumbers: false)
+
+        // All handles present: complete without querying Quartz.
+        var queried = false
+        #expect(!windows.hasLiveMissingWindow(processID: pid, keeping: [handle], elementsEmpty: false) {
+            queried = true
+            return [:]
+        })
+        #expect(!queried)
+
+        // Empty AX list while WindowServer still has a layer-0 window for this PID -> incomplete.
+        #expect(windows.hasLiveMissingWindow(processID: pid, keeping: [], elementsEmpty: true) {
+            [pid: [101]]
+        })
+
+        // Empty AX list when WindowServer also has no windows for this PID -> truly closed.
+        #expect(!windows.hasLiveMissingWindow(processID: pid, keeping: [], elementsEmpty: true) {
+            [:]
+        })
+
+        // Empty AX list when Quartz read fails -> conservative incomplete.
+        #expect(windows.hasLiveMissingWindow(processID: pid, keeping: [], elementsEmpty: true) {
+            nil
+        })
+    }
 }
