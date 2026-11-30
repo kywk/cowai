@@ -38,6 +38,20 @@ extension CowaiCoordinator {
         return true
     }
 
+    func resolveOverlapIfNeeded(for groupID: GroupID, near window: LiveWindow, in scene: DesktopScene) {
+        guard let group = model.groups[groupID] else { return }
+        let visibleMembers = members(of: group, near: window, in: scene)
+        guard visibleMembers.count >= 2,
+              GroupLayoutGeometry.hasOverlap(visibleMembers.map(\.frame)),
+              canEditRecoveryLayout(groupID, near: window, members: visibleMembers.map(\.id), in: scene) else { return }
+        if let location = window.location, let saved = group.layouts[location] {
+            let visible = Set(visibleMembers.map(\.id))
+            guard GroupLayoutGeometry.placements(saved, in: window.display.visibleFrame)
+                .allSatisfy({ visible.contains($0.0) }) else { return }
+        }
+        split(.leftRight, groupID: groupID, near: window.id)
+    }
+
     func split(_ direction: SplitDirection, firstShare: Double? = nil, groupID: GroupID, near id: WindowID) {
         cancelSwitch(as: .unresolved)
         guard let scene = scene(), let window = windows.resolve(id, in: scene), let group = model.groups[groupID] else { return }

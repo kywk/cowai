@@ -40,4 +40,13 @@ struct GroupLayoutGeometryTests {
         #expect(replay[first] == CGRect(x: -1000, y: 44, width: 600, height: 400))
         #expect(replay[second] == CGRect(x: -400, y: 44, width: 400, height: 400))
     }
+
+    @Test func detectsOverlapBetweenFrames() {
+        let left = CGRect(x: 0, y: 0, width: 500, height: 800)
+        let rightAdjacent = CGRect(x: 500, y: 0, width: 500, height: 800)
+        let rightOverlapping = CGRect(x: 450, y: 0, width: 500, height: 800)
+
+        #expect(!GroupLayoutGeometry.hasOverlap([left, rightAdjacent]))
+        #expect(GroupLayoutGeometry.hasOverlap([left, rightOverlapping]))
+    }
 }

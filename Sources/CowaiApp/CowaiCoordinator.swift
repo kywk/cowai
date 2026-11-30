@@ -33,6 +33,7 @@ final class CowaiCoordinator {
     }
     private var unassignedFocusTime: UInt64?
     private var unsettledFocus: FocusWindow?
+    private var focusLeftActiveGroup = false
     private var lastReplayedSpace: SpaceID?
     private var clickMonitor: Any?
     private var appLifecycleTokens: [NSObjectProtocol] = []
@@ -262,7 +263,9 @@ final class CowaiCoordinator {
         feedback = nil
         preserveUnassignedFocus { $0 == window.handle ? id : nil }
         recordRecoveryAssignment(window, to: group)
-        _ = capture(group, near: window, in: scene)
+        if !capture(group, near: window, in: scene) {
+            resolveOverlapIfNeeded(for: group, near: window, in: scene)
+        }
     }
 
     func remove(_ id: WindowID) {
@@ -375,8 +378,25 @@ final class CowaiCoordinator {
             }
             unsettledFocus = nil
             cancelSwitch(as: .applicationActivated)
+            if state.experimentalSpaces,
+               let handle = focus.currentFocusedWindow(),
+               handle.processIdentifier == app.processIdentifier,
+               let scene = scene(),
+               let window = windows.verify(handle, in: scene),
+               model.group(containing: window.id) != nil {
+                recordUserFocus(handle, registeredID: window.id, at: Self.now)
+                userFocused(handle)
+            } else {
+                focusLeftActiveGroup = true
+            }
         case .windowFocused(let window):
-            recordUserFocus(window, registeredID: windows.registeredID(for: window), at: Self.now)
+            let registeredID = windows.registeredID(for: window)
+            if let registeredID, let groupID = model.group(containing: registeredID), groupID == model.activeGroupID {
+                // Keep focusLeftActiveGroup as-is; userFocused will replay if we had left the group.
+            } else {
+                focusLeftActiveGroup = true
+            }
+            recordUserFocus(window, registeredID: registeredID, at: Self.now)
             userFocused(window)
         case .expectedWindowFocused:
             break
@@ -438,13 +458,16 @@ final class CowaiCoordinator {
         guard snapshot.status == .identified, let scene = DesktopScene(snapshot),
               let window = windows.verify(handle, in: scene), let location = window.location,
               let groupID = model.group(containing: window.id), let group = model.groups[groupID] else {
+            focusLeftActiveGroup = true
             cancelSwitch(as: .unresolved)
             return
         }
         guard focus.currentFocusedWindow() == handle else { return }
 
         let scope = SwitchScope.native(location.spaceID)
-        let shouldReplay = lastReplayedSpace != location.spaceID || executingID != nil
+        let shouldReplay = lastReplayedSpace != location.spaceID || executingID != nil ||
+            (model.activeGroupID == groupID && focusLeftActiveGroup)
+        focusLeftActiveGroup = false
         updateWorkspace(in: scope, for: group, scene: scene, including: window)
         let plan = model.handle(.focus(.window(window.id), origin: .user), at: Self.now)
             ?? (shouldReplay ? model.handle(.shortcut(groupID), at: Self.now) : nil)

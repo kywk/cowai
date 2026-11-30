@@ -18,6 +18,19 @@ enum GroupLayoutGeometry {
         }
     }
 
+    /// Returns true if any two frames overlap by more than the edge tolerance.
+    static func hasOverlap(_ frames: [CGRect]) -> Bool {
+        for i in frames.indices {
+            for j in frames.indices where j > i {
+                let overlap = frames[i].intersection(frames[j])
+                if !overlap.isNull, overlap.width > tolerance, overlap.height > tolerance {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     /// Captures rectangular panes and gaps within the display's work area.
     static func capture(_ frames: [(WindowID, CGRect)], in area: CGRect) -> SplitTree? {
         for (_, frame) in frames {
