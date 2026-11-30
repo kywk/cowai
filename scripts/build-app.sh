@@ -13,8 +13,12 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 644 Resources/cowwai.icns "$app/Contents/Resources/cowwai.icns"
 install -m 755 "$bin/cowwai" "$app/Contents/MacOS/cowwai"
 icon_name_plist=""
-if xcodebuild -version >/dev/null 2>&1 && xcrun actool --version >/dev/null 2>&1; then
-    if xcrun actool Resources/cowwai.icon \
+actool_dev_dir="${DEVELOPER_DIR:-}"
+if [ -z "$actool_dev_dir" ] && [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+    actool_dev_dir="/Applications/Xcode.app/Contents/Developer"
+fi
+if DEVELOPER_DIR="$actool_dev_dir" xcrun actool --version >/dev/null 2>&1; then
+    if DEVELOPER_DIR="$actool_dev_dir" xcrun actool Resources/cowwai.icon \
         --compile "$app/Contents/Resources" \
         --app-icon cowwai \
         --enable-on-demand-resources NO \
