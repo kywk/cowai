@@ -20,6 +20,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "local.cowwai.WindowManager.statusItem"
         let image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Cowwai")
         image?.isTemplate = true
         item.button?.image = image ?? NSImage(named: NSImage.actionTemplateName)

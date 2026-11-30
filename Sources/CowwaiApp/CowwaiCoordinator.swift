@@ -34,6 +34,7 @@ final class CowwaiCoordinator {
     private var unassignedFocusTime: UInt64?
     private var unsettledFocus: FocusWindow?
     private var focusLeftActiveGroup = false
+    private var focusedWindowOutsideGroup = false
     private var lastReplayedSpace: SpaceID?
     private var clickMonitor: Any?
     private var appLifecycleTokens: [NSObjectProtocol] = []
@@ -241,10 +242,15 @@ final class CowwaiCoordinator {
     }
 
     private func updateCurrentGroupName() {
-        let name = model.activeGroupID.flatMap { model.groups[$0]?.name }
+        let name = focusedWindowOutsideGroup ? nil : model.activeGroupID.flatMap { model.groups[$0]?.name }
         guard name != currentGroupName else { return }
         currentGroupName = name
         onCurrentGroupNameChange?(name)
+    }
+
+    private func isWindowOutsideGroups(_ handle: FocusWindow) -> Bool {
+        guard let registeredID = windows.registeredID(for: handle) else { return true }
+        return model.group(containing: registeredID) == nil
     }
 
     func setShortcut(_ slot: Int?, for id: GroupID) {
@@ -261,6 +267,11 @@ final class CowwaiCoordinator {
         guard let scene = scene(), let window = windows.resolve(id, in: scene),
               (try? model.assign(id, to: group)) != nil else { feedback = "目前視窗無法確認"; return }
         feedback = nil
+        if group == model.activeGroupID,
+           let handle = focusedHandle(), windows.registeredID(for: handle) == id {
+            focusedWindowOutsideGroup = false
+            updateCurrentGroupName()
+        }
         preserveUnassignedFocus { $0 == window.handle ? id : nil }
         recordRecoveryAssignment(window, to: group)
         if !capture(group, near: window, in: scene) {
@@ -270,10 +281,15 @@ final class CowwaiCoordinator {
 
     func remove(_ id: WindowID) {
         guard let scene = scene(), windows.resolve(id, in: scene) != nil else { feedback = "目前視窗無法確認"; return }
+        let removedFocused = focusedHandle().flatMap { windows.registeredID(for: $0) } == id
         model.remove(id)
         windows.clearObservedFocus(id)
         feedback = nil
         recordRecoveryRemoval(id)
+        if removedFocused {
+            focusedWindowOutsideGroup = true
+            updateCurrentGroupName()
+        }
     }
 
     func select(_ groupID: GroupID, from handle: FocusWindow?) {
@@ -364,7 +380,7 @@ final class CowwaiCoordinator {
         }
     }
 
-    private func receive(_ event: FocusEvent) {
+    func receive(_ event: FocusEvent) {
         switch event {
         case .applicationActivated(let app):
             guard app.activationPolicy == .regular, app.processIdentifier != getpid() else { return }
@@ -388,13 +404,27 @@ final class CowwaiCoordinator {
                 userFocused(handle)
             } else {
                 focusLeftActiveGroup = true
+                if let handle = focus.currentFocusedWindow(),
+                   handle.processIdentifier == app.processIdentifier,
+                   isWindowOutsideGroups(handle) {
+                    focusedWindowOutsideGroup = true
+                    updateCurrentGroupName()
+                }
             }
         case .windowFocused(let window):
             let registeredID = windows.registeredID(for: window)
-            if let registeredID, let groupID = model.group(containing: registeredID), groupID == model.activeGroupID {
-                // Keep focusLeftActiveGroup as-is; userFocused will replay if we had left the group.
+            if let registeredID, let groupID = model.group(containing: registeredID) {
+                if groupID != model.activeGroupID {
+                    focusLeftActiveGroup = true
+                }
+                if !state.experimentalSpaces || (groupID == model.activeGroupID && !focusLeftActiveGroup) {
+                    focusedWindowOutsideGroup = false
+                    updateCurrentGroupName()
+                }
             } else {
                 focusLeftActiveGroup = true
+                focusedWindowOutsideGroup = true
+                updateCurrentGroupName()
             }
             recordUserFocus(window, registeredID: registeredID, at: Self.now)
             userFocused(window)
@@ -472,7 +502,13 @@ final class CowwaiCoordinator {
         let plan = model.handle(.focus(.window(window.id), origin: .user), at: Self.now)
             ?? (shouldReplay ? model.handle(.shortcut(groupID), at: Self.now) : nil)
         recordRecoveryFocus(window.id, in: groupID)
-        if let plan { execute(plan, in: scope, scene: scene, initialFocus: handle) } else { stopExecution() }
+        if let plan { execute(plan, in: scope, scene: scene, initialFocus: handle) } else {
+            stopExecution()
+            if model.activeGroupID == groupID {
+                focusedWindowOutsideGroup = false
+                updateCurrentGroupName()
+            }
+        }
     }
 
     private enum SwitchScope {
@@ -609,7 +645,13 @@ final class CowwaiCoordinator {
     }
 
     func completeSwitch(_ id: SwitchID, focusedWindow: WindowID?, at now: UInt64) {
+        let completedPlan = model.pendingSwitch?.id == id ? model.pendingSwitch : nil
         model.handle(.completed(id, focusedWindow: focusedWindow), at: now)
+        if let completedPlan, focusedWindow == completedPlan.focusTarget,
+           model.activeGroupID == completedPlan.groupID {
+            focusedWindowOutsideGroup = false
+            updateCurrentGroupName()
+        }
     }
 
     private static var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }

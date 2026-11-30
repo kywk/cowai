@@ -1,7 +1,10 @@
+import AppKit
+import ApplicationServices
 import Foundation
 import Testing
 @testable import CowwaiApp
 import CowwaiCore
+import CowwaiFocus
 import CowwaiRecovery
 
 @MainActor
@@ -117,6 +120,38 @@ struct StatusItemGroupNameTests {
             let expired = try begin(.shortcut(groupB), in: app, at: 3)
             app.completeSwitch(expired.id, focusedWindow: safariB, at: expired.deadlineMilliseconds)
             #expect(app.currentGroupName == nil)
+        }
+    }
+
+    @Test func focusingWindowOutsideGroupsClearsNameAndReturningToActiveGroupRestoresIt() throws {
+        try withCoordinator { app in
+            var updates: [String?] = []
+            app.onCurrentGroupNameChange = { updates.append($0) }
+
+            let runningApp = try #require(
+                NSWorkspace.shared.runningApplications.first { !$0.isTerminated && $0.processIdentifier != getpid() }
+            )
+            let groupedHandle = try #require(FocusWindow(element: AXUIElementCreateApplication(runningApp.processIdentifier)))
+            let groupedID = app.windows.recoveryID(for: groupedHandle, in: runningApp, useWindowNumbers: false)
+            try app.model.assign(groupedID, to: groupA)
+            let space = SpaceID("desktop")
+            let observation = WindowObservation(spaceID: space, displayID: DisplayID("main"))
+            var windows = app.model.workspace.windows
+            windows[groupedID] = observation
+            app.model.handle(.workspaceChanged(.init(activeSpaceID: space, windows: windows)), at: 0)
+
+            let first = try begin(.focus(.window(groupedID), origin: .user), in: app, at: 1)
+            app.completeSwitch(first.id, focusedWindow: groupedID, at: 2)
+            #expect(app.currentGroupName == "Planning")
+
+            let ungroupedHandle = try #require(FocusWindow(element: AXUIElementCreateApplication(93_001)))
+            app.receive(.windowFocused(ungroupedHandle))
+            #expect(app.currentGroupName == nil)
+            #expect(app.model.activeGroupID == groupA)
+
+            app.receive(.windowFocused(groupedHandle))
+            #expect(app.currentGroupName == "Planning")
+            #expect(updates == ["Planning", nil, "Planning"])
         }
     }
 
