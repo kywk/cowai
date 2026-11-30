@@ -8,7 +8,7 @@ if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
 fi
 swift build -c release --product cowwai
 bin=$(swift build -c release --show-bin-path)
-app="$PWD/.build/cowwai.app"
+app="$PWD/.build/Cowwai.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 644 Resources/cowwai.icns "$app/Contents/Resources/cowwai.icns"
 install -m 755 "$bin/cowwai" "$app/Contents/MacOS/cowwai"
@@ -35,7 +35,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>cowwai</string>
 <key>CFBundleIconFile</key><string>cowwai.icns</string>
 $icon_name_plist
-<key>CFBundleName</key><string>cowwai</string>
+<key>CFBundleName</key><string>Cowwai</string>
+<key>CFBundleDisplayName</key><string>Cowwai</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>1</string>

@@ -20,7 +20,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "cowwai")
+        let image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Cowwai")
         image?.isTemplate = true
         item.button?.image = image ?? NSImage(named: NSImage.actionTemplateName)
         item.button?.imagePosition = .imageLeading
@@ -28,10 +28,10 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
         coordinator.onCurrentGroupNameChange = { [weak button = item.button] name in
             button?.title = name ?? ""
         }
-        item.button?.setAccessibilityLabel("cowwai")
+        item.button?.setAccessibilityLabel("Cowwai")
         item.button?.setAccessibilityIdentifier("CowwaiStatusItem")
-        item.button?.toolTip = "cowwai 視窗群組"
-        let menu = NSMenu(title: "cowwai")
+        item.button?.toolTip = "Cowwai 視窗群組"
+        let menu = NSMenu(title: "Cowwai")
         menu.autoenablesItems = false
         menu.delegate = self
         item.menu = menu
@@ -87,7 +87,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
         }
 
         menu.addItem(.separator())
-        let quit = GroupMenu.add("結束 cowwai", to: menu) { NSApp.terminate(nil) }
+        let quit = GroupMenu.add("結束 Cowwai", to: menu) { NSApp.terminate(nil) }
         quit.keyEquivalent = "q"
         quit.keyEquivalentModifierMask = .command
     }

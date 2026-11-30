@@ -36,16 +36,16 @@ jobs:
           fi
           scripts/build-app.sh
           mkdir dist
-          binary=.build/cowwai.app/Contents/MacOS/cowwai
+          binary=.build/Cowwai.app/Contents/MacOS/cowwai
           lipo "$binary" -verify_arch arm64
-          archive=dist/cowwai-macOS-arm64.zip
-          ditto -c -k --keepParent .build/cowwai.app "$archive"
+          archive=dist/Cowwai-macOS-arm64.zip
+          ditto -c -k --keepParent .build/Cowwai.app "$archive"
           ditto -x -k "$archive" "$RUNNER_TEMP/archive-check"
-          codesign --verify --deep --strict "$RUNNER_TEMP/archive-check/cowwai.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/archive-check/Cowwai.app"
           (cd dist && shasum -a 256 *.zip > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
-          name: cowwai-macOS-arm64
+          name: Cowwai-macOS-arm64
           path: dist/
           if-no-files-found: error
           overwrite: true
@@ -60,7 +60,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: cowwai-macOS-arm64
+          name: Cowwai-macOS-arm64
           path: dist
       - name: Deliver verified assets to GitHub Release
         working-directory: dist
@@ -82,4 +82,4 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --verify-tag "${prerelease_flag[@]}" --title "Cowwai $RELEASE_TAG" --generate-notes
           fi
-          gh release upload "$RELEASE_TAG" cowwai-macOS-arm64.zip SHA256SUMS --clobber
+          gh release upload "$RELEASE_TAG" Cowwai-macOS-arm64.zip SHA256SUMS --clobber

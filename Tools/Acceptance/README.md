@@ -3,7 +3,7 @@
 Build the integrated menu bar app with `scripts/build-app.sh`. From this checkout, pass the resulting bundle to the preparation command.
 
 ```bash
-Tools/Acceptance/prepare.sh .build/cowwai.app
+Tools/Acceptance/prepare.sh .build/Cowwai.app
 ```
 
 Preparation prints the paths to the signed `cowwai Acceptance.app` and `cowwai-acceptance` executable. Use the printed command from a terminal on an unlocked macOS 13+ desktop. The terminal or driver needs Accessibility and event posting access, and the prepared cowwai copy needs its own Accessibility grant. Reuse the prepared path for retries.
@@ -37,4 +37,4 @@ Use `--a1-only` to reproduce the membership case on its own. In a full group run
 
 Use `--a3-only` to set up both groups and run the activation, rapid switch, and prompt checks. The `FOCUS` log records the prompt’s AX roles and modal attributes before the group shortcut.
 
-Prepare Wave 2 with `Tools/Acceptance/Wave2/prepare.sh .build/cowwai.app`. A4 and the menu-dependent A5 checks use the same status item on the current desktop. The `a5-drag-away` case starts directly with its window fixtures.
+Prepare Wave 2 with `Tools/Acceptance/Wave2/prepare.sh .build/Cowwai.app`. A4 and the menu-dependent A5 checks use the same status item on the current desktop. The `a5-drag-away` case starts directly with its window fixtures.

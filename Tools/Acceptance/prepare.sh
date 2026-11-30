@@ -2,11 +2,11 @@
 set -euo pipefail
 
 if [[ $# != 1 ]]; then
-    printf 'Usage: %s /path/to/built/cowwai.app\n' "$0" >&2
+    printf 'Usage: %s /path/to/built/Cowwai.app\n' "$0" >&2
     exit 64
 fi
 if [[ "$1" == --help ]]; then
-    printf 'Usage: %s /path/to/built/cowwai.app\n' "$0"
+    printf 'Usage: %s /path/to/built/Cowwai.app\n' "$0"
     exit 0
 fi
 
@@ -17,7 +17,7 @@ cowwai_id=local.cowwai.WindowManager
 acceptance_id="$cowwai_id.Acceptance"
 if [[ ! -x "$source_app/Contents/MacOS/cowwai" ]] ||
    [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source_plist") != "$cowwai_id" ]]; then
-    printf 'Expected a cowwai.app produced by scripts/build-app.sh\n' >&2
+    printf 'Expected a Cowwai.app produced by scripts/build-app.sh\n' >&2
     exit 64
 fi
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-usage() { printf 'Usage: %s /path/to/built/cowwai.app\n' "$0"; }
+usage() { printf 'Usage: %s /path/to/built/Cowwai.app\n' "$0"; }
 if [[ $# == 1 && "$1" == --help ]]; then usage; exit 0; fi
 if [[ $# != 1 || ! -d "$1" ]]; then usage >&2; exit 64; fi
 
