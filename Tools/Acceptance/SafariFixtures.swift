@@ -66,7 +66,7 @@ final class SafariFixtures {
     }
 
     func open(_ side: String, frame: CGRect) throws -> SafariPage {
-        let label = "cowai Acceptance \(token) Safari \(side)"
+        let label = "cowwai Acceptance \(token) Safari \(side)"
         let file = directory.appendingPathComponent("\(label).html")
         let url = baseURL.appendingPathComponent(file.lastPathComponent)
         let dialogMessage = "\(label) dialog"

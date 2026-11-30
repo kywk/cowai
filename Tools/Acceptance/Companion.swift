@@ -27,7 +27,7 @@ private final class FixtureDelegate: NSObject, NSApplicationDelegate {
             let offset = CGFloat(index * 75)
             let window = NSWindow(contentRect: CGRect(x: 80 + offset, y: 100 + offset, width: 310, height: 240),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = "cowai Acceptance \(token) Companion \(side)"
+            window.title = "cowwai Acceptance \(token) Companion \(side)"
             window.isRestorable = false
             window.isReleasedWhenClosed = false
             window.minSize = CGSize(width: 235, height: 140)

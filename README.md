@@ -1,6 +1,6 @@
-# cowai
+# cowwai
 
-cowai 是開發中的 macOS 選單列視窗管理工具。你可以把編輯器和一個 Safari 文件視窗放在開發組，再把另一個 Safari 視窗和備忘錄放在寫作組。選到寫作組的 Safari 時，備忘錄一起回到前景，鍵盤仍可直接在 Safari 輸入。每個原生桌面各自保留分割方式。
+cowwai 是開發中的 macOS 選單列視窗管理工具。你可以把編輯器和一個 Safari 文件視窗放在開發組，再把另一個 Safari 視窗和備忘錄放在寫作組。選到寫作組的 Safari 時，備忘錄一起回到前景，鍵盤仍可直接在 Safari 輸入。每個原生桌面各自保留分割方式。
 
 ## 啟動與操作
 
@@ -8,7 +8,7 @@ cowai 是開發中的 macOS 選單列視窗管理工具。你可以把編輯器�
 
 ```sh
 scripts/build-app.sh
-open .build/cowai.app
+open .build/cowwai.app
 ```
 
 1. 點選單列的分割視窗圖示，依提示授予輔助使用權限。要使用拖曳預覽時，依選單提示啟用輸入監聽。
@@ -33,17 +33,17 @@ open .build/cowai.app
 以整合版 `scripts/build-app.sh` 產生的 app 準備驗收工具，再從已授權的桌面終端機執行輸出的命令。
 
 ```bash
-Tools/Acceptance/prepare.sh .build/cowai.app
+Tools/Acceptance/prepare.sh .build/cowwai.app
 ```
 
 工具以兩個同程序的 Safari 視窗與兩個 AppKit 測試視窗驗證 A1、A2、A3 及 A5 的半屏和還原。執行條件與結果說明見 [GUI 驗收工具](Tools/Acceptance/README.md)。
 
-cowai 常駐 macOS 選單列，從圖示選單的「結束 cowai」可退出。重啟後，cowai 會依文件識別重新綁定視窗；遇到多個可能的視窗，可在「重新綁定視窗」中手動指定。只有取得穩定桌面 UUID 的配置能跨程序復原。[整合驗收結果](docs/tracking/integration.md)
+cowwai 常駐 macOS 選單列，從圖示選單的「結束 cowwai」可退出。重啟後，cowwai 會依文件識別重新綁定視窗；遇到多個可能的視窗，可在「重新綁定視窗」中手動指定。只有取得穩定桌面 UUID 的配置能跨程序復原。[整合驗收結果](docs/tracking/integration.md)
 
-正式版使用 bundle ID `local.cowai.WindowManager`，群組設定鍵為 `cowai.AppState`，視窗配置儲存在 `~/Library/Application Support/local.cowai.WindowManager/recovery.json`。
+正式版使用 bundle ID `local.cowwai.WindowManager`，群組設定鍵為 `cowwai.AppState`，視窗配置儲存在 `~/Library/Application Support/local.cowwai.WindowManager/recovery.json`。
 
 ## GitHub CI/CD
 
-分支 push、目標為 main 或 develop 的 PR，以及手動執行都會在 macOS runner 執行 Swift 測試、建置 Apple Silicon release app，並解壓核對簽章。成功後可從 Actions 的 `cowai-macOS-arm64` artifact 下載 ZIP 與 SHA256SUMS。
+分支 push、目標為 main 或 develop 的 PR，以及手動執行都會在 macOS runner 執行 Swift 測試、建置 Apple Silicon release app，並解壓核對簽章。成功後可從 Actions 的 `cowwai-macOS-arm64` artifact 下載 ZIP 與 SHA256SUMS。
 
 推送 `vX.Y.Z` 標籤會使用該版本號打包，並將同一次測試通過的 ZIP 與 SHA-256 校驗檔交付至 GitHub Release 草稿。維護者確認資產後可在 Releases 發布。套件沿用 ad hoc 簽署，未經 Apple 公證；雙 Safari 與實體螢幕拔插仍依實機驗收指南執行。

@@ -10,9 +10,9 @@
 
 ## 實際呼叫路徑
 
-- `FocusObserver.windowChanged` 將未配對預期的有效視窗通知送至 `receive(.windowFocused)`。`userFocused` 核對 AX 焦點及原生桌面，更新 workspace 後把視窗 ID 交給切換模型。A 已在該桌面重播且沒有執行中的切換時，`shouldReplay` 為 `false`，因此明確 B 焦點無法靠快捷鍵備援補回計畫。點擊路徑在 AX 命中比對前也使用模型的 `needsClickConfirmation`。[焦點觀察器](../../../Sources/CowaiFocus/FocusObserver.swift) · [協調器](../../../Sources/CowaiApp/CowaiCoordinator.swift)
-- `receive(.applicationActivated)` 與對話框診斷會取消切換。`perform` 也會在焦點讀回失敗時結束計畫。原模型建立計畫時便改寫 `activeGroupID`。狀態列用協調器的確認值，`menuNeedsUpdate` 則把模型的 `activeGroupID` 傳給 `GroupMenu.populate` 設定勾選。[切換模型](../../../Sources/CowaiCore/GroupSwitchModel.swift) · [狀態列入口](../../../Sources/CowaiApp/CowaiApp.swift) · [群組選單](../../../Sources/CowaiApp/GroupMenu.swift)
-- 用實際 `FocusExpectations` 回播確認另一個時間邊界。B 的預期有效 500 ms，若讀回失敗後保留該預期，+350 ms 的明確 B 事件會配對到舊序號。以該序號取消預期後，同一事件可作為使用者焦點進入協調器。[AX 預期](../../../Sources/CowaiFocus/FocusExpectations.swift)
+- `FocusObserver.windowChanged` 將未配對預期的有效視窗通知送至 `receive(.windowFocused)`。`userFocused` 核對 AX 焦點及原生桌面，更新 workspace 後把視窗 ID 交給切換模型。A 已在該桌面重播且沒有執行中的切換時，`shouldReplay` 為 `false`，因此明確 B 焦點無法靠快捷鍵備援補回計畫。點擊路徑在 AX 命中比對前也使用模型的 `needsClickConfirmation`。[焦點觀察器](../../../Sources/CowwaiFocus/FocusObserver.swift) · [協調器](../../../Sources/CowwaiApp/CowwaiCoordinator.swift)
+- `receive(.applicationActivated)` 與對話框診斷會取消切換。`perform` 也會在焦點讀回失敗時結束計畫。原模型建立計畫時便改寫 `activeGroupID`。狀態列用協調器的確認值，`menuNeedsUpdate` 則把模型的 `activeGroupID` 傳給 `GroupMenu.populate` 設定勾選。[切換模型](../../../Sources/CowwaiCore/GroupSwitchModel.swift) · [狀態列入口](../../../Sources/CowwaiApp/CowwaiApp.swift) · [群組選單](../../../Sources/CowwaiApp/GroupMenu.swift)
+- 用實際 `FocusExpectations` 回播確認另一個時間邊界。B 的預期有效 500 ms，若讀回失敗後保留該預期，+350 ms 的明確 B 事件會配對到舊序號。以該序號取消預期後，同一事件可作為使用者焦點進入協調器。[AX 預期](../../../Sources/CowwaiFocus/FocusExpectations.swift)
 
 ## 修正與定向驗證
 

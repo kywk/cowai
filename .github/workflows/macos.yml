@@ -32,20 +32,20 @@ jobs:
               echo "Expected a tag such as v1.2.3" >&2
               exit 1
             fi
-            export COWAI_VERSION="${BASH_REMATCH[1]}"
+            export COWWAI_VERSION="${BASH_REMATCH[1]}"
           fi
           scripts/build-app.sh
           mkdir dist
-          binary=.build/cowai.app/Contents/MacOS/cowai
+          binary=.build/cowwai.app/Contents/MacOS/cowwai
           lipo "$binary" -verify_arch arm64
-          archive=dist/cowai-macOS-arm64.zip
-          ditto -c -k --keepParent .build/cowai.app "$archive"
+          archive=dist/cowwai-macOS-arm64.zip
+          ditto -c -k --keepParent .build/cowwai.app "$archive"
           ditto -x -k "$archive" "$RUNNER_TEMP/archive-check"
-          codesign --verify --deep --strict "$RUNNER_TEMP/archive-check/cowai.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/archive-check/cowwai.app"
           (cd dist && shasum -a 256 *.zip > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
-          name: cowai-macOS-arm64
+          name: cowwai-macOS-arm64
           path: dist/
           if-no-files-found: error
           overwrite: true
@@ -60,7 +60,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: cowai-macOS-arm64
+          name: cowwai-macOS-arm64
           path: dist
       - name: Deliver verified assets to a draft release
         working-directory: dist
@@ -74,6 +74,6 @@ jobs:
           if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
             [[ "$draft" == true ]] || { echo "Release already published" >&2; exit 1; }
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --title "cowai $RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "cowwai $RELEASE_TAG" --generate-notes
           fi
-          gh release upload "$RELEASE_TAG" cowai-macOS-arm64.zip SHA256SUMS --clobber
+          gh release upload "$RELEASE_TAG" cowwai-macOS-arm64.zip SHA256SUMS --clobber

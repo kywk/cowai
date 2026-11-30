@@ -42,7 +42,7 @@ sequenceDiagram
 
 桌面切換通知能提示重讀狀態，穩定辨識原生桌面仍需實驗。原型應測試桌面重排、空桌面及各螢幕使用獨立空間的設定。識別不確定時保留既有配置並暫停自動套用。若實驗無法可靠辨識，須重新決定 R4 的可交付範圍。[Apple AppKit](https://developer.apple.com/documentation/appkit/nsworkspace/activespacedidchangenotification)
 
-整合版透過 CowaiSpaces 區分公開模式與使用者啟用的實驗性原生桌面模式。觀察器的工作階段識別可用於當次桌面往返，只有穩定 UUID 可寫入跨重啟配置。CowaiRecovery 將視窗綁定與配置寫到本機；遇到歧義時由使用者重新指定。[實機觀察](../tracking/devlog/host-ax-probe.md)
+整合版透過 CowwaiSpaces 區分公開模式與使用者啟用的實驗性原生桌面模式。觀察器的工作階段識別可用於當次桌面往返，只有穩定 UUID 可寫入跨重啟配置。CowwaiRecovery 將視窗綁定與配置寫到本機；遇到歧義時由使用者重新指定。[實機觀察](../tracking/devlog/host-ax-probe.md)
 
 切組執行器在相鄰的視窗操作之間將控制權交回主佇列，讓較新的輸入有機會取消切換。排列與置前仍在各次寫入前核對切換序號、桌面和視窗。最後的焦點請求可以非同步完成，協調器讀回目標視窗後才更新群組名稱。
 

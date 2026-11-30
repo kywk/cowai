@@ -2,19 +2,19 @@
 import PackageDescription
 
 let package = Package(
-    name: "cowai",
+    name: "cowwai",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "cowai", targets: ["CowaiApp"])],
+    products: [.executable(name: "cowwai", targets: ["CowwaiApp"])],
     targets: [
-        .target(name: "CowaiCore"),
-        .target(name: "CowaiFocus"),
-        .target(name: "CowaiSpaces"),
-        .target(name: "CowaiTiling"),
-        .executableTarget(name: "CowaiApp", dependencies: ["CowaiCore", "CowaiFocus", "CowaiSpaces", "CowaiTiling", "CowaiRecovery"]),
-        .target(name: "CowaiRecovery"),
-        .testTarget(name: "CowaiRecoveryTests", dependencies: ["CowaiRecovery"]),
-        .testTarget(name: "CowaiTilingTests", dependencies: ["CowaiTiling"]),
-        .testTarget(name: "CowaiCoreTests", dependencies: ["CowaiCore"]),
-        .testTarget(name: "CowaiAppTests", dependencies: ["CowaiApp", "CowaiCore", "CowaiRecovery"])
+        .target(name: "CowwaiCore"),
+        .target(name: "CowwaiFocus"),
+        .target(name: "CowwaiSpaces"),
+        .target(name: "CowwaiTiling"),
+        .executableTarget(name: "CowwaiApp", dependencies: ["CowwaiCore", "CowwaiFocus", "CowwaiSpaces", "CowwaiTiling", "CowwaiRecovery"]),
+        .target(name: "CowwaiRecovery"),
+        .testTarget(name: "CowwaiRecoveryTests", dependencies: ["CowwaiRecovery"]),
+        .testTarget(name: "CowwaiTilingTests", dependencies: ["CowwaiTiling"]),
+        .testTarget(name: "CowwaiCoreTests", dependencies: ["CowwaiCore"]),
+        .testTarget(name: "CowwaiAppTests", dependencies: ["CowwaiApp", "CowwaiCore", "CowwaiRecovery"])
     ]
 )

@@ -158,7 +158,7 @@ private struct DesktopLayout {
 }
 
 extension Wave2Session {
-    func exerciseDesktops(_ desktops: NativeDesktops, menu: CowaiMenu, checkReorder: Bool) -> AcceptanceResult {
+    func exerciseDesktops(_ desktops: NativeDesktops, menu: CowwaiMenu, checkReorder: Bool) -> AcceptanceResult {
         let group = "Wave 2 Spaces"
         var result = AcceptanceResult.passed
         do {
@@ -201,7 +201,7 @@ extension Wave2Session {
             } else {
                 log("NOT_RUN A4 Mission Control reorder in a4-layouts mode")
             }
-        } catch let blocker as CowaiStatusUnavailable {
+        } catch let blocker as CowwaiStatusUnavailable {
             result = .notRun
             log("NOT_RUN A4 \(blocker)")
         } catch {
@@ -218,7 +218,7 @@ extension Wave2Session {
         return result
     }
 
-    private func installLayout(_ layout: DesktopLayout, group: String, startingCount: Int, menu: CowaiMenu) throws {
+    private func installLayout(_ layout: DesktopLayout, group: String, startingCount: Int, menu: CowwaiMenu) throws {
         for (index, pane) in layout.panes.enumerated() { try add(pane, to: group, count: startingCount + index, menu: menu) }
         try focus(layout.panes[0])
         try menu.perform([groupItem(group, startingCount + layout.panes.count), "此顯示器的配置", layout.command])
@@ -235,7 +235,7 @@ extension Wave2Session {
     }
 
     private func replayLayout(_ layout: DesktopLayout, hidden: DesktopLayout, on desktops: NativeDesktops,
-                              group: String, menu: CowaiMenu, reordered: Bool = false) throws {
+                              group: String, menu: CowwaiMenu, reordered: Bool = false) throws {
         let phase = reordered ? "A4 reordered recall" : "A4 round-trip recall"
         try verifyDesktop(layout, hidden: hidden, on: desktops, label: phase, reordered: reordered)
         try focus(layout.panes[0])

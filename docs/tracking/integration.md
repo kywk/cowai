@@ -6,7 +6,7 @@
 |---|---|
 | Wave 1 整合 | PASS。整合點 `bc792ce` 的復原與狀態列名稱 12/12。 |
 | 最終整合 | PASS。整合點 `1bbe932` 完整套件 58/58，release 建置、嚴格簽章檢查及隔離 driver 準備均成功。 |
-| Finder A1／A2／A3 | NOT_RUN。執行 `cowai-acceptance --finder-host --groups-only`，run `3AC37EF1`、macOS 27.2.1、AX=true、postEvents=true。桌面鎖定，建立 fixture 前退出 2，cleanup PASS。 |
+| Finder A1／A2／A3 | NOT_RUN。執行 `cowwai-acceptance --finder-host --groups-only`，run `3AC37EF1`、macOS 27.2.1、AX=true、postEvents=true。桌面鎖定，建立 fixture 前退出 2，cleanup PASS。 |
 | A7 改名後接續輸入 | 命名交還焦點定向測試 PASS。兩個 Safari 文件實機 NOT_RUN，待解鎖桌面。 |
 | A6a 雙組接回窗框 | 部分寫入及拔插回播 PASS。實體拔插 NOT_RUN，此機只偵測到內建 Retina 顯示器。 |
 
@@ -25,7 +25,7 @@
 | T10／A6a 復原 | 兩種回播 PASS，包括拔除前遺漏一次已綁定視窗。實體 A6a NOT_RUN，system_profiler 只有內建 Retina 顯示器。[窗框與重現方式](devlog/2026-11-29-t10-group-recovery.md) |
 | T7 專用選窗評估 | 常用安裝位置未找到 BetterStage；本輪欠缺雙產品實機對照，保留選窗介面決策。[逐入口證據與重跑步驟](devlog/group-entry.md) |
 
-PM 留存測試、建置、實機與 T7/T9 診斷日誌於本機暫存目錄 `/private/tmp/cowai-group-feedback-evidence`。後續 QA 在解鎖桌面依[驗收指南](../guides/acceptance.md)重做雙 Safari 與 A7；有延伸顯示器時補 A6a。
+PM 留存測試、建置、實機與 T7/T9 診斷日誌於本機暫存目錄 `/private/tmp/cowwai-group-feedback-evidence`。後續 QA 在解鎖桌面依[驗收指南](../guides/acceptance.md)重做雙 Safari 與 A7；有延伸顯示器時補 A6a。
 
 ## 本輪原生狀態列驗收
 

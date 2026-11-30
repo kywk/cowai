@@ -60,10 +60,10 @@ private struct DragPreview {
 
     func expect(_ frame: CGRect, wait: Wait) throws {
         do {
-            let window = try wait.until("matching preview from cowai before mouse-up", timeout: 2) {
+            let window = try wait.until("matching preview from cowwai before mouse-up", timeout: 2) {
                 visible().first { $0.frame.near(frame) }
             }
-            log("A5 cowai preview window=\(window.id) pid=\(window.pid) frame=\(window.frame)")
+            log("A5 cowwai preview window=\(window.id) pid=\(window.pid) frame=\(window.frame)")
         } catch {
             log("A5 observed preview frames=\(visible().map(\.frame))")
             throw error
@@ -90,7 +90,7 @@ extension Wave2Session {
         return dragResult([control, browser])
     }
 
-    func exerciseDrags(_ browsers: [Pane], companions: [Pane], menu: CowaiMenu) -> AcceptanceResult {
+    func exerciseDrags(_ browsers: [Pane], companions: [Pane], menu: CowwaiMenu) -> AcceptanceResult {
         let half = leftRight(0.5)[0]
         let quarter = CGRect(x: half.minX, y: half.minY, width: half.width, height: (half.height / 2).rounded())
         let edge = CGPoint(x: screen.minX + 6, y: screen.midY)
@@ -112,11 +112,11 @@ extension Wave2Session {
     private func runDragCase(_ name: String, _ exercise: () throws -> Void) -> AcceptanceResult {
         guard !wait.interrupted else { log("NOT_RUN A5 \(name) interrupted"); return .notRun }
         do { try exercise(); log("PASS A5 \(name)"); return .passed }
-        catch let blocker as CowaiStatusUnavailable { log("NOT_RUN A5 \(name) \(blocker)"); return .notRun }
+        catch let blocker as CowwaiStatusUnavailable { log("NOT_RUN A5 \(name) \(blocker)"); return .notRun }
         catch { log("FAIL A5 \(name) \(error)"); return .failed }
     }
 
-    private func snap(_ pane: Pane, at point: CGPoint, frame: CGRect, menu: CowaiMenu) throws {
+    private func snap(_ pane: Pane, at point: CGPoint, frame: CGRect, menu: CowwaiMenu) throws {
         try focus(pane)
         let original = try frameOf(pane.window)
         log("A5 \(pane.window.label) original=\(original)")
@@ -146,7 +146,7 @@ extension Wave2Session {
         let edge = CGPoint(x: screen.minX + 6, y: interior.y)
         let expectedMove = originalQuartz.offsetBy(dx: distance, dy: 0)
         let expectedPreview = leftRight(0.5)[0]
-        let preview = DragPreview(pid: cowaiPID, windows: onScreen)
+        let preview = DragPreview(pid: cowwaiPID, windows: onScreen)
         log("A5 drag-away \(window.label) AX=\(original) Quartz=\(originalQuartz) start=\(start) "
             + "edge=\(edge) release=\(interior) expected preview=\(expectedPreview)")
 
@@ -191,7 +191,7 @@ extension Wave2Session {
         let expectedAX = original.offsetBy(dx: held.minX - originalQuartz.minX, dy: held.minY - originalQuartz.minY)
         pump(0.25)
         do {
-            let released: (ax: CGRect, quartz: CGRect) = try wait.until("original size and held position after mouse-up with no cowai preview") {
+            let released: (ax: CGRect, quartz: CGRect) = try wait.until("original size and held position after mouse-up with no cowwai preview") {
                 let windows = QuartzWindow.onScreen()
                 guard preview.visible(in: windows).isEmpty, let quartz = quartzFrame(windows),
                       quartz.near(held), sameSize(quartz, as: originalQuartz),
@@ -207,7 +207,7 @@ extension Wave2Session {
         try verifyFocus([pane])
     }
 
-    private func divider(_ pair: [Pane], away: [Pane], menu: CowaiMenu) throws {
+    private func divider(_ pair: [Pane], away: [Pane], menu: CowwaiMenu) throws {
         let group = "Wave 2 A"
         let alternate = "Wave 2 B"
         for (name, panes) in [(group, pair), (alternate, away)] {
@@ -267,7 +267,7 @@ extension Wave2Session {
     }
 
     private func drag(from start: CGPoint, to end: CGPoint, preview frame: CGRect) throws {
-        let preview = DragPreview(pid: cowaiPID)
+        let preview = DragPreview(pid: cowwaiPID)
         log("A5 drag start=\(start) target=\(end) expected preview=\(frame)")
         do {
             let pointer = try PointerDrag(at: start)
@@ -275,6 +275,6 @@ extension Wave2Session {
             try pointer.move(to: end, wait: wait)
             try preview.expect(frame, wait: wait)
         }
-        try wait.check("cowai preview cleared after drop", timeout: 2) { preview.visible().isEmpty }
+        try wait.check("cowwai preview cleared after drop", timeout: 2) { preview.visible().isEmpty }
     }
 }

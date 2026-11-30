@@ -1,8 +1,8 @@
-# cowai 下一輪 PM 交接
+# cowwai 下一輪 PM 交接
 
-產品基線為本機 `develop` 的 `c0d2731`。cowai 已改為 macOS 原生狀態列工具（`2214de7`），柯基圖示與打包腳本已提交（`ef13580`）。前輪已清理 feature、任務分支及 worktree。接手時重新核對 HEAD、工作樹與 worktree，保留後續使用者變更。
+產品基線為本機 `develop` 的 `c0d2731`。cowwai 已改為 macOS 原生狀態列工具（`2214de7`），柯基圖示與打包腳本已提交（`ef13580`）。前輪已清理 feature、任務分支及 worktree。接手時重新核對 HEAD、工作樹與 worktree，保留後續使用者變更。
 
-**第一個交付目標是從解鎖桌面的 Finder 啟動 cowai，點開真正的狀態列圖示，完成 A1–A3。** 上輪完整套件測試 35/35、release 建置與嚴格簽章驗證通過。純狀態列版啟動及再次開啟均維持同一程序，沒有 Dock 圖示或常駐視窗；當時桌面鎖定，狀態選單與 A1–A3 記為 NOT_RUN。[整合紀錄](../tracking/integration.md) · [狀態列實測](../tracking/devlog/2026-11-28-status-item.md)
+**第一個交付目標是從解鎖桌面的 Finder 啟動 cowwai，點開真正的狀態列圖示，完成 A1–A3。** 上輪完整套件測試 35/35、release 建置與嚴格簽章驗證通過。純狀態列版啟動及再次開啟均維持同一程序，沒有 Dock 圖示或常駐視窗；當時桌面鎖定，狀態選單與 A1–A3 記為 NOT_RUN。[整合紀錄](../tracking/integration.md) · [狀態列實測](../tracking/devlog/2026-11-28-status-item.md)
 
 ## 派工與結案條件
 
@@ -23,10 +23,10 @@
 
 ```sh
 scripts/build-app.sh
-Tools/Acceptance/prepare.sh .build/cowai.app
+Tools/Acceptance/prepare.sh .build/cowwai.app
 ```
 
-使用腳本輸出的 `cowai-acceptance` 絕對路徑。在已授權終端機加上 `--terminal-host --groups-only` 可執行 A1–A3；定位單一失敗時可選 `--a1-only` 或 `--a3-only`。Wave 2 使用 `Tools/Acceptance/Wave2/prepare.sh .build/cowai.app` 準備。鎖定、權限或硬體阻塞時，記下受影響的子案例與觀察，繼續可做的工作。[驗收工具](../../Tools/Acceptance/README.md) · [A1–A6 判準](../guides/acceptance.md)
+使用腳本輸出的 `cowwai-acceptance` 絕對路徑。在已授權終端機加上 `--terminal-host --groups-only` 可執行 A1–A3；定位單一失敗時可選 `--a1-only` 或 `--a3-only`。Wave 2 使用 `Tools/Acceptance/Wave2/prepare.sh .build/cowwai.app` 準備。鎖定、權限或硬體阻塞時，記下受影響的子案例與觀察，繼續可做的工作。[驗收工具](../../Tools/Acceptance/README.md) · [A1–A6 判準](../guides/acceptance.md)
 
 ## 給下任 PM agent 的 prompt
 
@@ -37,5 +37,5 @@ Tools/Acceptance/prepare.sh .build/cowai.app
 
 先在解鎖桌面從 Finder 驗證原生狀態列圖示及權限，再透過該入口完成 A1–A3。優先確認 Safari 提示框開啟時按另一組快捷鍵後仍能輸入並送出。操作前後核對既有 Safari 視窗身分。接著推進 A4 雙桌面與重排、A5 拖離；有外接螢幕時合驗 A5/A6。每項只做必要驗證，每個 wave 合回 feature 後檢查交界。
 
-逐案記錄版本、啟動方式、環境、PASS／FAIL／NOT_RUN 與可重現證據。分開列出新版狀態列實機、舊入口歷史、直接協調器與合成回播。權限或硬體受阻時具體列出子案例，繼續其他工作。最後跑 scripts/test.sh、scripts/build-app.sh、codesign --verify --deep --strict .build/cowai.app，更新驗收紀錄，合回本機 develop，清理已合併分支及乾淨 worktree，回報提交、通過案例與剩餘問題。遠端推送需另有授權。
+逐案記錄版本、啟動方式、環境、PASS／FAIL／NOT_RUN 與可重現證據。分開列出新版狀態列實機、舊入口歷史、直接協調器與合成回播。權限或硬體受阻時具體列出子案例，繼續其他工作。最後跑 scripts/test.sh、scripts/build-app.sh、codesign --verify --deep --strict .build/cowwai.app，更新驗收紀錄，合回本機 develop，清理已合併分支及乾淨 worktree，回報提交、通過案例與剩餘問題。遠端推送需另有授權。
 ```

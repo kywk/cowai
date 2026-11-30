@@ -20,11 +20,11 @@
 
 | Wave | Herdr worker（GPT-6.2-Sol max） | 負責範圍 | 驗收 |
 |---|---|---|---|
-| 1 | t1f cowai-panel · task/panel | 面板命令、CowaiMenu 與 A1 定向測試 | 兩組各兩窗，移除 B 後剩一窗，原窗可輸入，再加入恢復兩窗 |
-| 1 | t1g cowai-focus · task/focus | A2/A3 共用協調器、焦點觀測及定向測試 | 雙向快捷鍵、輸入、四窗位置、伴隨視窗、啟用與對話框 |
-| 1 | t1h cowai-host · task/host | 唯一桌面操作者，prepare.sh 與 wave-host 實驗紀錄 | 實際 app 基線及 Finder／terminal-host 的 AX 結果 |
-| 2 | t1j cowai-native-qa · task/native-qa | Wave 1 釋放桌面後操作，Tools/Acceptance/Wave2 與 wave-qa 實驗紀錄 | A4 重排、A5 拖曳與分隔線、A5/A6 第二螢幕子案例 |
-| 整合 | t1f cowai-panel · task/panel | 依最新需求改為 macOS 狀態列工具，移除浮動面板；PM 更新規格、驗收表 | 由狀態項目開啟命令、啟動與再開啟不產生面板，保留原有群組與排列功能 |
+| 1 | t1f cowwai-panel · task/panel | 面板命令、CowwaiMenu 與 A1 定向測試 | 兩組各兩窗，移除 B 後剩一窗，原窗可輸入，再加入恢復兩窗 |
+| 1 | t1g cowwai-focus · task/focus | A2/A3 共用協調器、焦點觀測及定向測試 | 雙向快捷鍵、輸入、四窗位置、伴隨視窗、啟用與對話框 |
+| 1 | t1h cowwai-host · task/host | 唯一桌面操作者，prepare.sh 與 wave-host 實驗紀錄 | 實際 app 基線及 Finder／terminal-host 的 AX 結果 |
+| 2 | t1j cowwai-native-qa · task/native-qa | Wave 1 釋放桌面後操作，Tools/Acceptance/Wave2 與 wave-qa 實驗紀錄 | A4 重排、A5 拖曳與分隔線、A5/A6 第二螢幕子案例 |
+| 整合 | t1f cowwai-panel · task/panel | 依最新需求改為 macOS 狀態列工具，移除浮動面板；PM 更新規格、驗收表 | 由狀態項目開啟命令、啟動與再開啟不產生面板，保留原有群組與排列功能 |
 
 ## 原生狀態列驗收（633a3ed）
 
@@ -41,9 +41,9 @@
 | 任務 | 負責角色與修改範圍 | 前置與交付 |
 |---|---|---|
 | T7 入口對照 | 實機 QA；Tools/Acceptance、docs/tracking/devlog | 先完成 A1 fixture；交付逐入口事件、選中視窗、伴隨窗與文字落點。記錄兩產品版本與啟動方式，標明專用切換器可用性。 |
-| T8 群組名稱 | App 整合；Sources/CowaiApp 與對應測試 | 依 R7 更新既有狀態項目。交付名稱同步及空狀態測試，與 QA 合驗 A7。 |
-| T9 焦點回歸 | 焦點協調；CowaiFocus、CowaiCore 與對應測試 | 依 T7 的 cowai 事件建立回播；只在重現 R2／R3 偏差時修正。交付快速回切與對話框結果，搭配 T8 核對 A2a、A3a。 |
-| T10 顯示器復原 | 復原；CowaiRecovery 與對應測試 | 可與 T8 平行。交付 R6 雙組拔插回播與窗框預期值，由實機 QA 接手 A6a。 |
+| T8 群組名稱 | App 整合；Sources/CowwaiApp 與對應測試 | 依 R7 更新既有狀態項目。交付名稱同步及空狀態測試，與 QA 合驗 A7。 |
+| T9 焦點回歸 | 焦點協調；CowwaiFocus、CowwaiCore 與對應測試 | 依 T7 的 cowwai 事件建立回播；只在重現 R2／R3 偏差時修正。交付快速回切與對話框結果，搭配 T8 核對 A2a、A3a。 |
+| T10 顯示器復原 | 復原；CowwaiRecovery 與對應測試 | 可與 T8 平行。交付 R6 雙組拔插回播與窗框預期值，由實機 QA 接手 A6a。 |
 | T11 整合 | PM 與實機 QA；docs/tracking/integration.md、devlog | 整合 T8–T10，執行套件測試、app 打包與受影響實機案例。逐項記錄 PASS／FAIL／NOT_RUN、重現步驟及下一位負責角色；依 T7 提出選窗介面決策。 |
 
 Wave 1 已認領：T7 由 t1q（task/group-entry）負責，T8 由 t1r（task/group-name）負責，T10 由 t1s（task/group-recovery）負責。T7 持有本輪唯一桌面操作時段。
