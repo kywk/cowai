@@ -12,12 +12,25 @@ app="$PWD/.build/cowwai.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 644 Resources/cowwai.icns "$app/Contents/Resources/cowwai.icns"
 install -m 755 "$bin/cowwai" "$app/Contents/MacOS/cowwai"
+icon_name_plist=""
+if xcodebuild -version >/dev/null 2>&1 && xcrun actool --version >/dev/null 2>&1; then
+    if xcrun actool Resources/cowwai.icon \
+        --compile "$app/Contents/Resources" \
+        --app-icon cowwai \
+        --enable-on-demand-resources NO \
+        --minimum-deployment-target 13.0 \
+        --platform macosx \
+        --output-partial-info-plist /tmp/cowwai-icon-info.plist >/dev/null 2>&1; then
+        icon_name_plist="<key>CFBundleIconName</key><string>cowwai</string>"
+    fi
+fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.cowwai.WindowManager</string>
 <key>CFBundleExecutable</key><string>cowwai</string>
 <key>CFBundleIconFile</key><string>cowwai.icns</string>
+$icon_name_plist
 <key>CFBundleName</key><string>cowwai</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
