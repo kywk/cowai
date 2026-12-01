@@ -1,5 +1,7 @@
 # cowwai 下一輪 PM 交接
 
+**目前開工批次（2026-12-02）**　以 main 的 1580c3e 為審查基線，先認領 D1、D2，從實際開工 revision 取得基線讀值。分工、依賴與驗收分別見[任務表](tasks.md#十二月工作認領)、[分批計畫](implementation-plan.md#十二月分批交付)與[實機指南](../guides/acceptance.md#十二月增量驗收)。以下保留先前輪次的交接紀錄。
+
 產品基線為本機 `develop` 的 `c0d2731`。cowwai 已改為 macOS 原生狀態列工具（`2214de7`），柯基圖示與打包腳本已提交（`ef13580`）。前輪已清理 feature、任務分支及 worktree。接手時重新核對 HEAD、工作樹與 worktree，保留後續使用者變更。
 
 **第一個交付目標是從解鎖桌面的 Finder 啟動 cowwai，點開真正的狀態列圖示，完成 A1–A3。** 上輪完整套件測試 35/35、release 建置與嚴格簽章驗證通過。純狀態列版啟動及再次開啟均維持同一程序，沒有 Dock 圖示或常駐視窗；當時桌面鎖定，狀態選單與 A1–A3 記為 NOT_RUN。[整合紀錄](../tracking/integration.md) · [狀態列實測](../tracking/devlog/2026-11-28-status-item.md)
