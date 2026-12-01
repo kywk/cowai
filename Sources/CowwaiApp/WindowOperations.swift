@@ -10,6 +10,11 @@ enum WindowOperations {
         let minimumSize: CGSize
     }
 
+    struct Sample {
+        let frame: CGRect
+        let details: Details?
+    }
+
     static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
@@ -31,17 +36,22 @@ enum WindowOperations {
     }
 
     static func details(of window: AXUIElement) -> Details? {
+        sample(of: window)?.details
+    }
+
+    static func sample(of window: AXUIElement) -> Sample? {
         let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute,
                      kAXMinimizedAttribute, "AXFullScreen", kAXModalAttribute, sheetsAttribute, "AXMinSize"]
         var result: CFArray?
         AXUIElementSetMessagingTimeout(window, 0.15)
         guard AXUIElementCopyMultipleAttributeValues(window, names as CFArray, [], &result) == .success,
               let values = result as? [AnyObject], values.count == names.count,
-              values[0] as? String == kAXWindowRole, values[1] as? String == kAXStandardWindowSubrole,
-              values[4] as? Bool != true, values[5] as? Bool != true, values[6] as? Bool != true,
-              (values[7] as? [AXUIElement])?.isEmpty != false,
               let frame = frame(position: values[2], dimensions: values[3]) else { return nil }
-        return Details(frame: frame, minimumSize: size(from: values[8]) ?? .zero)
+        // Ineligible windows still contribute geometry to the hit's reverse match.
+        guard values[0] as? String == kAXWindowRole, values[1] as? String == kAXStandardWindowSubrole,
+              values[4] as? Bool != true, values[5] as? Bool != true, values[6] as? Bool != true,
+              (values[7] as? [AXUIElement])?.isEmpty != false else { return Sample(frame: frame, details: nil) }
+        return Sample(frame: frame, details: Details(frame: frame, minimumSize: size(from: values[8]) ?? .zero))
     }
 
     static func frontmostHasDialog() -> Bool {
