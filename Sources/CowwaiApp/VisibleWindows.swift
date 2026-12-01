@@ -146,6 +146,16 @@ final class VisibleWindows {
         guard let hit = scene.windowList.first(where: { scene.flip($0.frame).contains(point) }) else { return nil }
         let bounds = scene.flip(hit.frame)
         guard point.y >= bounds.maxY - 28 || !bounds.insetBy(dx: 4, dy: 4).contains(point) else { return nil }
+
+        if scene.spaces.status != .identified {
+            guard let app = eligibleApplication(hit.pid),
+                  let match = PublicWindowRead.matchHit(hit, quartz: scene.windowList,
+                                                       readWindows: { publicWindowList(of: app) }),
+                  let handle = FocusWindow(element: match.element),
+                  handle.processIdentifier == hit.pid else { return nil }
+            return liveWindow(handle, launchDate: app.launchDate, details: match.details, quartz: hit, in: scene)
+        }
+
         for element in WindowOperations.windows(of: hit.pid) {
             guard let handle = FocusWindow(element: element), let window = verify(handle, in: scene),
                   registrations[window.id]?.quartzNumber == hit.number else { continue }
@@ -299,6 +309,25 @@ struct PublicWindowRead {
         matches[element]
     }
 
+    static func matchHit(_ hit: DesktopScene.QuartzWindow, quartz: [DesktopScene.QuartzWindow],
+                         readWindows: () -> [AXUIElement],
+                         readWindow: (AXUIElement) -> WindowOperations.Sample? = WindowOperations.sample)
+        -> (element: AXUIElement, details: WindowOperations.Details)? {
+        let elements = readWindows()
+        var samples: [AXUIElement: WindowOperations.Sample] = [:]
+        for element in elements where samples[element] == nil {
+            guard let sample = readWindow(element) else { return nil }
+            samples[element] = sample
+        }
+
+        // Use the original list here so repeated occurrences still make the match ambiguous.
+        guard let element = uniqueAX(for: hit, elements: elements, readFrame: { samples[$0]?.frame }),
+              let details = samples[element]?.details,
+              uniqueQuartz(for: details.frame, in: quartz.filter { $0.pid == hit.pid })?.number == hit.number
+        else { return nil }
+        return (element, details)
+    }
+
     static func match(_ element: AXUIElement, frame: CGRect, quartz: [DesktopScene.QuartzWindow],
                       readWindows: () -> [AXUIElement], readFrame: (AXUIElement) -> CGRect?) -> DesktopScene.QuartzWindow? {
         guard let quartz = uniqueQuartz(for: frame, in: quartz),
@@ -316,11 +345,16 @@ struct PublicWindowRead {
 
     private static func isUniqueAXMatch(_ element: AXUIElement, frame: CGRect, quartz: DesktopScene.QuartzWindow,
                                         elements: [AXUIElement], readFrame: (AXUIElement) -> CGRect?) -> Bool {
-        let matches = elements.filter {
-            let bounds = CFEqual($0, element) ? frame : readFrame($0)
-            return bounds?.matches(quartz.frame, tolerance: 1) == true
+        let match = uniqueAX(for: quartz, elements: elements) {
+            CFEqual($0, element) ? frame : readFrame($0)
         }
-        return matches.count == 1 && matches.first.map { CFEqual($0, element) } == true
+        return match.map { CFEqual($0, element) } == true
+    }
+
+    private static func uniqueAX(for quartz: DesktopScene.QuartzWindow, elements: [AXUIElement],
+                                 readFrame: (AXUIElement) -> CGRect?) -> AXUIElement? {
+        let matches = elements.filter { readFrame($0)?.matches(quartz.frame, tolerance: 1) == true }
+        return matches.count == 1 ? matches.first : nil
     }
 }
 
