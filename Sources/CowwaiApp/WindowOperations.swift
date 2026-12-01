@@ -91,7 +91,7 @@ enum WindowOperations {
 
         func hasDialogChild(_ window: AXUIElement) -> Bool {
             let children = read(window, [kAXChildrenAttribute])[kAXChildrenAttribute] as? [AXUIElement] ?? []
-            return children.contains { dialogRoles.contains(read($0, [kAXRoleAttribute])[kAXRoleAttribute] as? String ?? "") }
+            return children.contains { isDialog(read($0, dialogFields)) }
         }
 
         if hasDialogChild(window) { return true }
