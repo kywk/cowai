@@ -16,7 +16,7 @@ struct DividerReplayTests {
     private let area = CGRect(x: -900, y: -70, width: 900, height: 900)
 
     @Test(arguments: [SplitDirection.leftRight, .topBottom], [MissingPane.minimized, .unbound, .empty])
-    func crossSubtreeDividerSurvivesRecall(_ direction: SplitDirection, missing: MissingPane) throws {
+    func crossSubtreeDividerSurvivesRecall(_ direction: SplitDirection, missing: MissingPane) async throws {
         let replay = try fixture(direction: direction, missing: missing)
         defer { replay.cleanUp() }
         let vertical = direction == .leftRight
@@ -48,6 +48,8 @@ struct DividerReplayTests {
                 replay.original.placements.first { $0.memberID == replay.third.id })
         #expect(replay.coordinator.recovery.layout(replay.otherKey) == replay.otherLayout)
         #expect(replay.coordinator.model.groups[replay.group]?.layouts[replay.otherLocation] == replay.otherTree)
+        let written = await replay.coordinator.recovery.flush()
+        #expect(written)
         #expect(try replay.store.load() == replay.coordinator.recovery.saved)
 
         let pair = [a, b]
@@ -69,7 +71,7 @@ struct DividerReplayTests {
     }
 
     @Test(arguments: [true, false])
-    func readsBothPanesAfterTheSecondWrite(_ pairStaysAligned: Bool) throws {
+    func readsBothPanesAfterTheSecondWrite(_ pairStaysAligned: Bool) async throws {
         let replay = try fixture()
         defer { replay.cleanUp() }
         let request: CGFloat = -460
@@ -83,6 +85,8 @@ struct DividerReplayTests {
             }
             return frame
         }
+        let written = await replay.coordinator.recovery.flush()
+        #expect(written)
         if pairStaysAligned {
             #expect(result == final)
             let saved = try #require(replay.savedLayout)
@@ -111,7 +115,7 @@ struct DividerReplayTests {
         try replay.expectRollback()
     }
 
-    @Test func rebuildsAcrossAnExistingGridWithoutChangingTheOtherRow() throws {
+    @Test func rebuildsAcrossAnExistingGridWithoutChangingTheOtherRow() async throws {
         let replay = try fixture { first, second, third in
             .split(direction: .leftRight, ratio: 0.5,
                    first: .split(direction: .topBottom, ratio: 0.5, first: .pane(first), second: .pane(third)),
@@ -119,6 +123,8 @@ struct DividerReplayTests {
         }
         defer { replay.cleanUp() }
         let applied = try #require(replay.adjust(to: -350.5))
+        let written = await replay.coordinator.recovery.flush()
+        #expect(written)
         let saved = try #require(replay.savedLayout?.splitTree)
         let panes = GroupLayoutGeometry.panes(saved, in: area)
         let original = GroupLayoutGeometry.panes(try #require(replay.original.splitTree), in: area)
