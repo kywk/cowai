@@ -29,7 +29,25 @@ struct RecoveryIntegrationTests {
         #expect(try Data(contentsOf: store.fileURL) == bytes)
     }
 
-    @Test func captureKeepsInactiveLayoutsAndSessionKeysOutOfTheFile() throws {
+    @Test(arguments: ["{broken", #"{"version":99,"groups":[]}"#])
+    func incompatibleBytesAreNeverOverwritten(_ contents: String) async throws {
+        let store = temporaryStore()
+        let parent = store.fileURL.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let bytes = Data(contents.utf8)
+        try bytes.write(to: store.fileURL)
+
+        let recovery = CoordinatorRecovery(store: store)
+        recovery.update(try RecoveryState(groups: [SavedGroup(id: groupID.rawValue, name: "Work")]))
+        _ = await recovery.flush()
+        #expect(recovery.saved == nil)
+        #expect(recovery.status != nil)
+        #expect(!recovery.canRetrySave)
+        #expect(try Data(contentsOf: store.fileURL) == bytes)
+    }
+
+    @Test func captureKeepsInactiveLayoutsAndSessionKeysOutOfTheFile() async throws {
         let store = temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
         let member = SavedMember(identity: .init(appID: "example.editor", documentID: "file:///work"))
@@ -52,6 +70,8 @@ struct RecoveryIntegrationTests {
         let captured = SavedLayout(location: active.placementLocation, visibleFrame: area,
                                    placements: [.init(memberID: member.id, frame: area.insetBy(dx: 40, dy: 30))])
         #expect(recovery.capture(captured, at: .init(group: groupID, location: active), members: [member.id]))
+        let saved = await recovery.flush()
+        #expect(saved)
         #expect(try store.load()?.groups.first?.layouts == [original, captured])
     }
 
@@ -317,10 +337,11 @@ struct RecoveryIntegrationTests {
         recovery.deleteGroups([groupID.rawValue])
         #expect(finalFallback.isCancelled)
         #expect(recovery.pollTask == nil)
+        _ = await recovery.flush()
     }
 
     @Test(arguments: [false, true])
-    func appOnlyRecoveryWaitsForASettledSingletonAndKeepsAmbiguityExplicit(separateProcesses: Bool) throws {
+    func appOnlyRecoveryWaitsForASettledSingletonAndKeepsAmbiguityExplicit(separateProcesses: Bool) async throws {
         let store = temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
         let identity = RecoveryWindowIdentity(appID: "example.editor")
@@ -355,9 +376,10 @@ struct RecoveryIntegrationTests {
         #expect(recovery.rebinder.bindings.isEmpty)
         recovery.reconcile(RecoveryCensus(windows: [relaunched: window]), now: 8.5)
         #expect(recovery.rebinder.bindings[member.id] == relaunched)
+        _ = await recovery.flush()
     }
 
-    @Test func recoverySelectionUsesFreshCandidatesAndRecordsTheirAmbiguity() throws {
+    @Test func recoverySelectionUsesFreshCandidatesAndRecordsTheirAmbiguity() async throws {
         let store = temporaryStore()
         defer { try? FileManager.default.removeItem(at: store.fileURL.deletingLastPathComponent()) }
         let identity = RecoveryWindowIdentity(appID: "example.editor")
@@ -390,6 +412,7 @@ struct RecoveryIntegrationTests {
         app.recovery.reconcile(afterClosingSelected, now: now + 2)
         #expect(app.recovery.rebinder.bindings.isEmpty)
         #expect(app.recovery.rebinder.unresolved.first?.candidates == afterClosingSelected.windows)
+        _ = await app.recovery.flush()
     }
 
     private func temporaryStore() -> RecoveryStore {

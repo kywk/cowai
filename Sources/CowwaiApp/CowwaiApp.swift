@@ -17,6 +17,7 @@ struct CowwaiApp {
 private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let coordinator = CowwaiCoordinator(store: AppStateStore())
     private var statusItem: NSStatusItem?
+    private var showingQuitFailure = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -40,7 +41,51 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
         coordinator.start()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !showingQuitFailure else { return .terminateCancel }
+        statusItem?.button?.isEnabled = false
+        return coordinator.requestQuit { [weak self] success in
+            if !success { self?.showingQuitFailure = true }
+            sender.reply(toApplicationShouldTerminate: success)
+            if !success {
+                // Present the choices after AppKit leaves its deferred-termination loop.
+                RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                    MainActor.assumeIsolated { self?.offerFailedQuitChoices(sender) }
+                }
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) { coordinator.stop() }
+
+    private func offerFailedQuitChoices(_ app: NSApplication) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "無法儲存復原配置"
+        alert.informativeText = "仍有復原變更待儲存。放棄後，這些變更將無法於重啟時復原。"
+        alert.addButton(withTitle: "重試並結束")
+        alert.addButton(withTitle: "繼續使用").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "放棄未存變更並結束")
+        if #available(macOS 14, *) {
+            app.activate()
+        } else {
+            app.activate(ignoringOtherApps: true)
+        }
+
+        let choice = alert.runModal()
+        showingQuitFailure = false
+        switch choice {
+        case .alertFirstButtonReturn:
+            app.terminate(nil)
+        case .alertThirdButtonReturn:
+            coordinator.discardAfterFailedQuit()
+            app.terminate(nil)
+        default:
+            coordinator.continueAfterFailedQuit()
+            statusItem?.button?.isEnabled = true
+            coordinator.start()
+        }
+    }
 
     func applicationDidResignActive(_ notification: Notification) {
         coordinator.namingDialog.interrupt()
@@ -48,6 +93,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let app = coordinator
+        guard !app.isQuitting else { menu.removeAllItems(); return }
         app.refreshAccess()
         let focused = app.currentWindow()
         let handle = focused?.handle ?? app.focusedHandle()

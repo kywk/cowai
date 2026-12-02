@@ -83,10 +83,13 @@ final class CoordinatorRecovery {
     private enum LoadError: Error { case invalidLocation }
     private static let maximumPlacementAttempts = 3
 
-    let store: RecoveryStore
+    private let writer: RecoveryWriter
     private(set) var saved: RecoveryState?
-    private(set) var status: String?
-    private var dirty = false
+    private var loadStatus: String?
+    var acceptsUpdates = true
+    var status: String? { loadStatus ?? (canRetrySave ? "無法寫入復原配置" : nil) }
+    var canRetrySave: Bool { writer.error != nil }
+    var hasPendingWrites: Bool { writer.hasPendingWrites }
     var rebinder = WindowRebinder<WindowID>()
     var excludedAutomaticWindows: Set<WindowID> = []
     private(set) var candidatePositions: [WindowID: CGPoint] = [:]
@@ -109,8 +112,8 @@ final class CoordinatorRecovery {
         .appendingPathComponent(Bundle.main.bundleIdentifier ?? "local.cowwai.WindowManager", isDirectory: true)
         .appendingPathComponent("recovery.json"))
 
-    init(store: RecoveryStore) {
-        self.store = store
+    init(store: RecoveryStore, writer: RecoveryWriter? = nil) {
+        self.writer = writer ?? RecoveryWriter(save: { try store.save($0) })
         do {
             let loaded = try store.load() ?? RecoveryState()
             // Canonicalize UUID spelling, and leave an unreadable or unsupported file intact.
@@ -125,7 +128,7 @@ final class CoordinatorRecovery {
             }
             saved = try RecoveryState(groups: groups)
         } catch {
-            status = "無法讀取復原配置，已保留原始檔案"
+            loadStatus = "無法讀取復原配置，已保留原始檔案"
         }
     }
 
@@ -196,30 +199,38 @@ final class CoordinatorRecovery {
     }
 
     func update(_ state: RecoveryState) {
-        guard let saved else { return }
+        guard acceptsUpdates, let saved, saved != state else { return }
         let hadMembers = hasSavedMembers
-        dirty = dirty || saved != state
         self.saved = state
-        flush()
+        // A focus update can also synchronize group names and add missing groups.
+        let onlyRecentChanged = saved.groups.elementsEqual(state.groups) { previous, next in
+            previous.id == next.id && previous.name == next.name &&
+                previous.members == next.members && previous.layouts == next.layouts
+        }
+        writer.enqueue(state, coalescingRecent: onlyRecentChanged)
         if hadMembers != hasSavedMembers {
             quietCensuses = 0
             scheduleNextPoll()
         }
     }
 
-    func flush() {
-        guard dirty, let saved else { return }
-        do {
-            try store.save(saved)
-            dirty = false
-            status = nil
-        } catch {
-            status = "無法寫入復原配置"
+    func flush(_ completion: @escaping @MainActor (Bool) -> Void) { writer.flush(completion) }
+
+    func flush() async -> Bool {
+        await withCheckedContinuation { continuation in
+            flush { continuation.resume(returning: $0) }
         }
     }
 
+    func retrySaving() {
+        guard acceptsUpdates, canRetrySave else { return }
+        writer.flush()
+    }
+
+    func discardFailedWrite() { writer.discardFailedWrite() }
+
     func deleteGroups(_ groupIDs: Set<String>) {
-        guard !groupIDs.isEmpty else { return }
+        guard acceptsUpdates, !groupIDs.isEmpty else { return }
         sessionLayouts = sessionLayouts.filter { !groupIDs.contains($0.key.group.rawValue) }
         guard let saved else { return }
 
@@ -291,7 +302,7 @@ final class CoordinatorRecovery {
     @discardableResult
     func capture(_ layout: SavedLayout, at key: LayoutKey, members: Set<UUID>) -> Bool {
         let location = key.location.placementLocation
-        guard layout.location == location else { return false }
+        guard acceptsUpdates, layout.location == location else { return false }
         switch key.location {
         case .desktop:
             guard var groups = saved?.groups, let index = groups.firstIndex(where: { $0.id == key.group.rawValue })

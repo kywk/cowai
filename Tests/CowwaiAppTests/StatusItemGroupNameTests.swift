@@ -15,8 +15,8 @@ struct StatusItemGroupNameTests {
     private let safariB = WindowID(processID: 42, token: "safari-b")
     private let notes = WindowID(processID: 84, token: "notes")
 
-    @Test func nameFollowsSuccessfulSwitchesAndRenames() throws {
-        try withCoordinator { app in
+    @Test func nameFollowsSuccessfulSwitchesAndRenames() async throws {
+        try await withCoordinator { app in
             var updates: [String?] = []
             app.onCurrentGroupNameChange = { updates.append($0) }
 
@@ -36,8 +36,8 @@ struct StatusItemGroupNameTests {
         }
     }
 
-    @Test func losingTheCurrentGroupClearsTheName() throws {
-        try withCoordinator { app in
+    @Test func losingTheCurrentGroupClearsTheName() async throws {
+        try await withCoordinator { app in
             var updates: [String?] = []
             app.onCurrentGroupNameChange = { updates.append($0) }
 
@@ -57,8 +57,8 @@ struct StatusItemGroupNameTests {
     }
 
     @Test(arguments: SwitchInterruption.allCases)
-    func interruptedSwitchKeepsConfirmedGroupAndRetriesOnExplicitSameAppFocus(_ interruption: SwitchInterruption) throws {
-        try withCoordinator { app in
+    func interruptedSwitchKeepsConfirmedGroupAndRetriesOnExplicitSameAppFocus(_ interruption: SwitchInterruption) async throws {
+        try await withCoordinator { app in
             var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1_000) }
             let first = try begin(.focus(.window(safariA), origin: .user), in: app, at: now)
             app.completeSwitch(first.id, focusedWindow: safariA, at: now)
@@ -94,8 +94,8 @@ struct StatusItemGroupNameTests {
         }
     }
 
-    @Test func rapidSameAppReversalPublishesOnlyTheLastCompletedName() throws {
-        try withCoordinator { app in
+    @Test func rapidSameAppReversalPublishesOnlyTheLastCompletedName() async throws {
+        try await withCoordinator { app in
             var updates: [String?] = []
             app.onCurrentGroupNameChange = { updates.append($0) }
 
@@ -111,8 +111,8 @@ struct StatusItemGroupNameTests {
         }
     }
 
-    @Test func failedAndExpiredSwitchesLeaveTheNameEmpty() throws {
-        try withCoordinator { app in
+    @Test func failedAndExpiredSwitchesLeaveTheNameEmpty() async throws {
+        try await withCoordinator { app in
             let failed = try begin(.shortcut(groupA), in: app, at: 1)
             app.completeSwitch(failed.id, focusedWindow: safariB, at: 2)
             #expect(app.currentGroupName == nil)
@@ -123,8 +123,8 @@ struct StatusItemGroupNameTests {
         }
     }
 
-    @Test func focusingWindowOutsideGroupsClearsNameAndReturningToActiveGroupRestoresIt() throws {
-        try withCoordinator { app in
+    @Test func focusingWindowOutsideGroupsClearsNameAndReturningToActiveGroupRestoresIt() async throws {
+        try await withCoordinator { app in
             var updates: [String?] = []
             app.onCurrentGroupNameChange = { updates.append($0) }
 
@@ -160,7 +160,7 @@ struct StatusItemGroupNameTests {
         return try #require(plan)
     }
 
-    private func withCoordinator(_ exercise: (CowwaiCoordinator) throws -> Void) throws {
+    private func withCoordinator(_ exercise: @MainActor (CowwaiCoordinator) throws -> Void) async throws {
         let suite = "cowwai-status-item-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -186,5 +186,6 @@ struct StatusItemGroupNameTests {
         let windows = [safariA: observation, safariB: observation, notes: observation]
         app.model.handle(.workspaceChanged(.init(activeSpaceID: space, windows: windows)), at: 0)
         try exercise(app)
+        _ = await app.recovery.flush()
     }
 }
