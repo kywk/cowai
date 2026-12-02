@@ -89,44 +89,11 @@ extension CowwaiCoordinator {
         if let status = recovery.status { GroupMenu.add(status, to: menu, enabled: false) {} }
         let unresolved = recovery.rebinder.unresolved
         guard isTrusted, !unresolved.isEmpty else { return }
-        let picker = GroupMenu.subMenu("重新綁定視窗（\(unresolved.count)）", in: menu)
         let focusedID = focused.flatMap { windows.registeredID(for: $0) }
-        for (slot, entry) in unresolved.enumerated() {
-            let group = model.groups[GroupID(entry.groupID)]?.name ?? entry.groupID
-            let appName = recoveryAppName(entry.member.identity.appID)
-            let title = entry.member.title.flatMap { $0.isEmpty ? nil : $0 } ?? appName
-            let duplicates = unresolved.contains { other in
-                other.member.id != entry.member.id && other.groupID == entry.groupID && other.member.title == entry.member.title
-            }
-            let memberLabel = duplicates ? "\(title)（\(slot + 1)）" : title
-            let submenu = GroupMenu.subMenu("\(group) · \(memberLabel)", in: picker)
-            if let focusedID, entry.candidates[focusedID] != nil {
-                GroupMenu.add("使用目前視窗", to: submenu) { [weak self] in
-                    self?.rebindRecovery(entry.member.id, to: focusedID)
-                }
-            }
-            if entry.candidates.isEmpty {
-                GroupMenu.add("尚無可選視窗（\(appName)）", to: submenu, enabled: false) {}
-            }
-            let candidates = entry.candidates.sorted { lhs, rhs in
-                (lhs.value.title ?? "", lhs.key.processID, lhs.key.token) <
-                    (rhs.value.title ?? "", rhs.key.processID, rhs.key.token)
-            }
-            for (index, candidate) in candidates.enumerated() {
-                let title = candidate.value.title.flatMap { $0.isEmpty ? nil : $0 } ?? appName
-                let label: String
-                if candidates.count == 1 {
-                    label = title
-                } else if let origin = recovery.candidatePositions[candidate.key] {
-                    let position = String(format: "%.0f, %.0f", Double(origin.x), Double(origin.y))
-                    label = "\(title)（\(index + 1) · \(position)）"
-                } else {
-                    label = "\(title)（\(index + 1)）"
-                }
-                GroupMenu.add(label, to: submenu) { [weak self] in
-                    self?.rebindRecovery(entry.member.id, to: candidate.key)
-                }
-            }
+        GroupMenu.addRecoveryPicker(to: menu, unresolved: unresolved, groups: model.groups,
+                                    positions: recovery.candidatePositions, focusedID: focusedID,
+                                    appName: recoveryAppName) { [weak self] memberID, windowID in
+            self?.rebindRecovery(memberID, to: windowID)
         }
     }
 
