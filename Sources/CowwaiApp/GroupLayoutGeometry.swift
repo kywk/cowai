@@ -1,20 +1,34 @@
 import CoreGraphics
 import CowwaiCore
+import CowwaiRecovery
+import CowwaiTiling
+import Foundation
 
 enum GroupLayoutGeometry {
     private static let tolerance: CGFloat = 1
 
     static func placements(_ tree: SplitTree, in area: CGRect) -> [(WindowID, CGRect)] {
+        panes(tree, in: area).compactMap { pane in pane.member.map { ($0, pane.frame) } }
+    }
+
+    static func panes(_ tree: SplitTree, in area: CGRect) -> [(member: WindowID?, frame: CGRect)] {
         switch tree {
         case .pane(let member):
-            return member.map { [($0, area)] } ?? []
+            return [(member, area)]
         case .split(let direction, let ratio, let first, let second):
-            let axis = Axis(direction)
-            let extent = (axis.length(of: area) * ratio).rounded()
-            let share = direction == .leftRight ? area.minX + extent : area.maxY - extent
-            let (lower, upper) = axis.divide(area, at: share)
-            let (firstArea, secondArea) = direction == .leftRight ? (lower, upper) : (upper, lower)
-            return placements(first, in: firstArea) + placements(second, in: secondArea)
+            let (firstArea, secondArea) = splitAreas(area, direction: direction, ratio: ratio)
+            return panes(first, in: firstArea) + panes(second, in: secondArea)
+        }
+    }
+
+    static func panes(_ tree: SavedSplitTree, in area: CGRect) -> [(member: UUID?, frame: CGRect)] {
+        switch tree {
+        case .pane(let member):
+            return [(member, area)]
+        case .split(let direction, let ratio, let first, let second):
+            let (firstArea, secondArea) = splitAreas(area, direction: direction == .leftRight ? .leftRight : .topBottom,
+                                                    ratio: ratio)
+            return panes(first, in: firstArea) + panes(second, in: secondArea)
         }
     }
 
@@ -33,10 +47,11 @@ enum GroupLayoutGeometry {
 
     /// Captures rectangular panes and gaps within the display's work area.
     static func capture(_ frames: [(WindowID, CGRect)], in area: CGRect) -> SplitTree? {
+        guard Set(frames.map(\.0)).count == frames.count, !hasOverlap(frames.map(\.1)) else { return nil }
         for (_, frame) in frames {
             guard !frame.isEmpty, area.insetBy(dx: -tolerance, dy: -tolerance).contains(frame) else { return nil }
         }
-        return partition(frames, in: area)
+        return partition(frames, in: area, empty: .pane(nil), pane: { .pane($0) }, split: SplitTree.split)
     }
 
     static func split(_ windows: [WindowID], direction: SplitDirection, firstShare: Double? = nil) -> SplitTree {
@@ -46,35 +61,82 @@ enum GroupLayoutGeometry {
                       second: split(Array(windows.dropFirst()), direction: direction))
     }
 
-    static func updatingDivider(in tree: SplitTree, direction: SplitDirection,
-                                first: WindowID, second: WindowID, ratio: Double) -> SplitTree {
-        guard case .split(let oldDirection, let oldRatio, let left, let right) = tree else { return tree }
-        if oldDirection == direction, left == .pane(first), right == .pane(second) {
-            return .split(direction: direction, ratio: ratio, first: left, second: right)
+    /// Rebuilds the same leaves, including explicit gaps and saved members without a current window ID.
+    static func updatingDivider(in tree: SplitTree, saved: SavedSplitTree?, bindings: [WindowID: UUID],
+                                divider: TilingDivider, layout: TilingDividerLayout,
+                                in area: CGRect) -> (live: SplitTree, saved: SavedSplitTree)? {
+        let original = panes(tree, in: area)
+        guard let leading = divider.leading.id.base as? WindowID, let trailing = divider.trailing.id.base as? WindowID,
+              let first = original.first(where: { $0.member == leading })?.frame,
+              let second = original.first(where: { $0.member == trailing })?.frame else { return nil }
+        let projected = TilingDivider(orientation: divider.orientation, leading: TilingWindow(id: leading, frame: first),
+                                      trailing: TilingWindow(id: trailing, frame: second))
+        guard let expected = TilingGeometry.dividerLayout(for: projected, position: layout.position),
+              layout.leadingFrame.matches(expected.leadingFrame, tolerance: tolerance),
+              layout.trailingFrame.matches(expected.trailingFrame, tolerance: tolerance) else { return nil }
+
+        let persisted = saved.map { panes($0, in: area) }
+        guard persisted.map({ $0.count == original.count }) ?? true else { return nil }
+        typealias PaneMembers = (live: WindowID?, saved: UUID?)
+        let committed = [leading: layout.leadingFrame, trailing: layout.trailingFrame]
+        var frames: [(PaneMembers, CGRect)] = []
+        for (member, originalFrame) in original {
+            let bound = member.flatMap { bindings[$0] }
+            var savedMember = bound
+            if let persisted {
+                guard let pane = persisted.first(where: { $0.frame == originalFrame }),
+                      member == nil || pane.member == nil || pane.member == bound else { return nil }
+                savedMember = pane.member ?? bound
+            }
+            frames.append(((member, savedMember), member.flatMap { committed[$0] } ?? originalFrame))
         }
-        return .split(direction: oldDirection, ratio: oldRatio,
-                      first: updatingDivider(in: left, direction: direction, first: first, second: second, ratio: ratio),
-                      second: updatingDivider(in: right, direction: direction, first: first, second: second, ratio: ratio))
+        guard frames.allSatisfy({ !$0.1.isEmpty }), !hasOverlap(frames.map(\.1)) else { return nil }
+
+        return partition(frames, in: area, empty: nil, pane: {
+            (live: SplitTree.pane($0.live), saved: SavedSplitTree.pane($0.saved))
+        }) {
+            direction, ratio, first, second in
+            (SplitTree.split(direction: direction, ratio: ratio, first: first.live, second: second.live),
+             SavedSplitTree.split(direction: direction == .leftRight ? .leftRight : .topBottom,
+                                  ratio: ratio, first: first.saved, second: second.saved))
+        }
     }
 
-    private static func partition(_ frames: [(WindowID, CGRect)], in area: CGRect) -> SplitTree? {
-        guard let (member, frame) = frames.first else { return .pane(nil) }
-        if frames.count == 1, frame.matches(area, tolerance: tolerance) { return .pane(member) }
+    private static func splitAreas(_ area: CGRect, direction: SplitDirection, ratio: Double) -> (CGRect, CGRect) {
+        let axis = Axis(direction)
+        let extent = (axis.length(of: area) * ratio).rounded()
+        let seam = direction == .leftRight ? area.minX + extent : area.maxY - extent
+        let (lower, upper) = axis.divide(area, at: seam)
+        return direction == .leftRight ? (lower, upper) : (upper, lower)
+    }
+
+    private static func partition<Member, Tree>(_ frames: [(Member, CGRect)], in area: CGRect, empty: Tree?,
+                                                pane: (Member) -> Tree,
+                                                split: (SplitDirection, Double, Tree, Tree) -> Tree) -> Tree? {
+        guard let (member, frame) = frames.first else { return empty }
+        // Use the same rounded regions as projection and verify every leaf against its input frame.
+        if frames.count == 1, frame.matches(area, tolerance: tolerance) { return pane(member) }
 
         for axis in [Axis.x, .y] {
             let low = axis.minimum(of: area)
             let high = axis.maximum(of: area)
-            let seams = Set(frames.flatMap { [axis.minimum(of: $0.1), axis.maximum(of: $0.1)] }).sorted()
-            for seam in seams where seam > low + tolerance && seam < high - tolerance {
-                let before = frames.filter { axis.maximum(of: $0.1) <= seam + tolerance }
-                let after = frames.filter { axis.minimum(of: $0.1) >= seam - tolerance }
-                guard Set(before.map(\.0) + after.map(\.0)).count == frames.count,
-                      before.count + after.count == frames.count else { continue }
-                let (lower, upper) = axis.divide(area, at: seam)
-                guard let a = partition(before, in: lower), let b = partition(after, in: upper) else { return nil }
-                let ratio = (seam - low) / (high - low)
-                return axis == .x ? .split(direction: .leftRight, ratio: ratio, first: a, second: b)
-                    : .split(direction: .topBottom, ratio: 1 - ratio, first: b, second: a)
+            let direction: SplitDirection = axis == .x ? .leftRight : .topBottom
+            let edges = Set(frames.flatMap { [axis.minimum(of: $0.1), axis.maximum(of: $0.1)] }).sorted()
+            for edge in edges where edge > low && edge < high {
+                let ratio = axis == .x ? (edge - low) / (high - low) : (high - edge) / (high - low)
+                let (firstArea, secondArea) = splitAreas(area, direction: direction, ratio: ratio)
+                let lower = axis == .x ? firstArea : secondArea
+                let seam = axis.maximum(of: lower)
+                guard seam > low, seam < high else { continue }
+                let before = frames.filter { axis.midpoint(of: $0.1) < seam }
+                let after = frames.filter { axis.midpoint(of: $0.1) >= seam }
+                guard before.allSatisfy({ axis.maximum(of: $0.1) <= seam + tolerance }),
+                      after.allSatisfy({ axis.minimum(of: $0.1) >= seam - tolerance }) else { continue }
+                let (first, second) = axis == .x ? (before, after) : (after, before)
+                guard empty != nil || (!first.isEmpty && !second.isEmpty),
+                      let a = partition(first, in: firstArea, empty: empty, pane: pane, split: split),
+                      let b = partition(second, in: secondArea, empty: empty, pane: pane, split: split) else { continue }
+                return split(direction, ratio, a, b)
             }
         }
         return nil
@@ -87,6 +149,7 @@ enum GroupLayoutGeometry {
 
         func minimum(of frame: CGRect) -> CGFloat { self == .x ? frame.minX : frame.minY }
         func maximum(of frame: CGRect) -> CGFloat { self == .x ? frame.maxX : frame.maxY }
+        func midpoint(of frame: CGRect) -> CGFloat { self == .x ? frame.midX : frame.midY }
         func length(of frame: CGRect) -> CGFloat { self == .x ? frame.width : frame.height }
 
         func divide(_ area: CGRect, at seam: CGFloat) -> (CGRect, CGRect) {

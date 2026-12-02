@@ -1,13 +1,13 @@
 import CoreGraphics
 
-public enum TilingDragTarget: Equatable {
+public enum TilingDragTarget {
     case move(TilingWindow)
-    case divider(TilingDivider)
+    case divider(TilingDivider, placement: TilingDividerPlacement? = nil)
 
     func includes(windowID: AnyHashable) -> Bool {
         switch self {
         case .move(let window): window.id == windowID
-        case .divider(let divider): divider.leading.id == windowID || divider.trailing.id == windowID
+        case .divider(let divider, _): divider.leading.id == windowID || divider.trailing.id == windowID
         }
     }
 }
@@ -16,13 +16,6 @@ struct TilingDragSession {
     enum Proposal: Equatable {
         case snap(TilingWindow, CGRect)
         case divider(TilingDivider, TilingDividerLayout)
-
-        var target: TilingDragTarget {
-            switch self {
-            case .snap(let window, _): .move(window)
-            case .divider(let divider, _): .divider(divider)
-            }
-        }
 
         var previewFrame: CGRect {
             switch self {
@@ -66,7 +59,7 @@ struct TilingDragSession {
                                                        minimumSize: window.minimumSize, edgeDistance: edgeDistance)
             else { return nil }
             return .snap(window, frame)
-        case .divider(let divider):
+        case .divider(let divider, _):
             guard let geometry = TilingDividerGeometry(divider) else { return nil }
             let displacement = geometry.axis.coordinate(of: point) - geometry.axis.coordinate(of: origin)
             guard let layout = geometry.layout(at: geometry.originalPosition + displacement) else { return nil }

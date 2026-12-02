@@ -17,6 +17,7 @@ struct CowwaiApp {
 private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let coordinator = CowwaiCoordinator(store: AppStateStore())
     private var statusItem: NSStatusItem?
+    private var showingQuitFailure = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -40,7 +41,51 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
         coordinator.start()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !showingQuitFailure else { return .terminateCancel }
+        statusItem?.button?.isEnabled = false
+        return coordinator.requestQuit { [weak self] success in
+            if !success { self?.showingQuitFailure = true }
+            sender.reply(toApplicationShouldTerminate: success)
+            if !success {
+                // Present the choices after AppKit leaves its deferred-termination loop.
+                RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                    MainActor.assumeIsolated { self?.offerFailedQuitChoices(sender) }
+                }
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) { coordinator.stop() }
+
+    private func offerFailedQuitChoices(_ app: NSApplication) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "無法儲存復原配置"
+        alert.informativeText = "仍有復原變更待儲存。放棄後，這些變更將無法於重啟時復原。"
+        alert.addButton(withTitle: "重試並結束")
+        alert.addButton(withTitle: "繼續使用").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "放棄未存變更並結束")
+        if #available(macOS 14, *) {
+            app.activate()
+        } else {
+            app.activate(ignoringOtherApps: true)
+        }
+
+        let choice = alert.runModal()
+        showingQuitFailure = false
+        switch choice {
+        case .alertFirstButtonReturn:
+            app.terminate(nil)
+        case .alertThirdButtonReturn:
+            coordinator.discardAfterFailedQuit()
+            app.terminate(nil)
+        default:
+            coordinator.continueAfterFailedQuit()
+            statusItem?.button?.isEnabled = true
+            coordinator.start()
+        }
+    }
 
     func applicationDidResignActive(_ notification: Notification) {
         coordinator.namingDialog.interrupt()
@@ -48,6 +93,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let app = coordinator
+        guard !app.isQuitting else { menu.removeAllItems(); return }
         app.refreshAccess()
         let focused = app.currentWindow()
         let handle = focused?.handle ?? app.focusedHandle()
@@ -61,6 +107,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
             GroupMenu.add("啟用拖曳監聽…", to: menu) { app.requestDragAccess() }
         }
 
+        let shortcuts = GroupMenu.ShortcutIndex(groups: app.state.groups)
         GroupMenu.populate(menu, groups: Array(app.model.groups.values), active: app.model.activeGroupID,
                            windowGroup: group, windowAvailable: focused != nil, canSwitch: app.isTrusted,
                            create: { app.nameGroup("建立群組", save: app.create) },
@@ -71,7 +118,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
                            assign: { if let focused { app.assign(focused.id, to: $0) } },
                            remove: { if let focused { app.remove(focused.id) } },
                            select: { app.select($0, from: handle) }) { group, actions in
-            self.addGroupOptions(group, in: actions, focused: focused)
+            self.addGroupOptions(group, in: actions, focused: focused, shortcuts: shortcuts)
         }
         app.addRecoveryMenu(to: menu, focused: handle)
 
@@ -93,18 +140,12 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
         quit.keyEquivalentModifierMask = .command
     }
 
-    private func addGroupOptions(_ group: WindowGroup, in menu: NSMenu, focused: LiveWindow?) {
+    private func addGroupOptions(_ group: WindowGroup, in menu: NSMenu, focused: LiveWindow?,
+                                 shortcuts: GroupMenu.ShortcutIndex) {
         let app = coordinator
         menu.addItem(.separator())
-        let assignedSlot = app.state.groups.first { $0.id == group.id.rawValue }?.shortcut
-        let binding = assignedSlot.map { app.groupKeys.isRegistered($0) ? "⌃⌥\($0)" : "⌃⌥\($0) 無法註冊" }
-        let shortcuts = GroupMenu.subMenu(binding.map { "群組快捷鍵（\($0)）" } ?? "群組快捷鍵", in: menu)
-        GroupMenu.add("無", to: shortcuts) { app.setShortcut(nil, for: group.id) }.state = assignedSlot == nil ? .on : .off
-        for slot in GroupHotKeys.slots {
-            let available = slot == assignedSlot || !app.state.groups.contains { $0.shortcut == slot }
-            GroupMenu.add("⌃⌥\(slot)", to: shortcuts, enabled: available) { app.setShortcut(slot, for: group.id) }
-                .state = assignedSlot == slot ? .on : .off
-        }
+        GroupMenu.addShortcuts(for: group.id, to: menu, shortcuts: shortcuts,
+                               isRegistered: { app.groupKeys.isRegistered($0) }, setShortcut: app.setShortcut)
 
         let canEdit = focused.map { group.members.contains($0.id) } == true
         let layout = GroupMenu.subMenu("此顯示器的配置", in: menu)

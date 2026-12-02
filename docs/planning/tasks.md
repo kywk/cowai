@@ -66,15 +66,15 @@ Wave 2 自 `acc0ac5` 分工：T9 由 t1t（task/group-focus）檢查未完成切
 
 ## 十二月工作認領
 
-狀態截至文件交付。認領者在本表填入姓名或 worker、worktree 與起始 revision。共用檔案依下表的函式範圍整合。
+本輪使用的整合分支為 `feature/window-interaction-recovery`。認領者在本表填入姓名或 worker、worktree 與起始 revision。共用檔案依下表的函式範圍整合。
 
 | 任務 | 批次／責任範圍 | 實作與交接產物 | 狀態 |
 |---|---|---|---|
-| D1 | 一／焦點 | WindowOperations.hasDialog、WindowDialogTests；直接子視窗矩陣與 Finder 焦點讀值 | 待認領 |
-| D2 | 一／拖曳辨識 | VisibleWindows.window(at:)、PublicWindowRead、對應測試；AX 呼叫計數及拖曳耗時 | 待認領 |
-| D3 | 二／配置 | GroupLayoutGeometry、Coordinator 的 Layout 與 RecoveryLayout、必要的 Tiling 拖曳提交；三窗局部更新回播與前後窗框 | 待認領 |
-| D4 | 三／復原 | CoordinatorRecovery、RecoveryStore、焦點更新與 CowwaiMenuApp 終止流程；可控制的 writer 測試與退出／重啟結果 | 待認領 |
-| D5 | 三／選單 | CowwaiMenuApp 選單建構與 addRecoveryMenu；快捷鍵及重名候選行為比對與建構耗時 | 待認領 |
-| D6 | 每批／整合者 | 接收各任務、依指南安排單一實機操作時段，逐批更新整合驗收、記錄缺口與下一批基線 | 待認領 |
+| D1 | 一／焦點 | WindowOperations.hasDialog、WindowDialogTests；直接子視窗矩陣與 Finder 焦點讀值 | t4q · /private/tmp/cowwai-dec-d1 · 03ac011 · 已整合 ab0b394 |
+| D2 | 一／拖曳辨識 | VisibleWindows.window(at:)、PublicWindowRead、對應測試；AX 呼叫計數及拖曳耗時 | t4r · /private/tmp/cowwai-dec-d2 · 03ac011 · 已整合 a995cd5 |
+| D3 | 二／配置 | GroupLayoutGeometry、Coordinator 的 Layout 與 RecoveryLayout、必要的 Tiling 拖曳提交；三窗局部更新回播與前後窗框 | t4s · /private/tmp/cowwai-dec-d3 · 36c0849 · 已整合 a1e98b4 |
+| D4 | 三／復原 | CoordinatorRecovery、RecoveryStore、焦點更新與 CowwaiMenuApp 終止流程；可控制的 writer 測試與退出／重啟結果 | t4t · /private/tmp/cowwai-dec-d4 · 36c0849 · 已整合 85e1259 |
+| D5 | 三／選單 | CowwaiMenuApp 選單建構與 addRecoveryMenu；快捷鍵及重名候選行為比對與建構耗時 | t4v · /private/tmp/cowwai-dec-d5 · 36c0849 · 已整合 c955a67 |
+| D6 | 每批／整合者 | 接收各任務、依指南安排單一實機操作時段，逐批更新整合驗收、記錄缺口與下一批基線 | PM · 三批整合完成，實機結果見整合驗收 |
 
 本輪開工入口見[實作計畫](implementation-plan.md#十二月分批交付)及[驗收指南](../guides/acceptance.md#十二月增量驗收)。

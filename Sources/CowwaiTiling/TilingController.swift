@@ -19,7 +19,7 @@ public final class TilingController {
 
     private var restoreFrames: [AnyHashable: CGRect] = [:]
     private var drag: TilingDragSession?
-    private var pendingDrop: (id: UUID, proposal: TilingDragSession.Proposal)?
+    private var pendingDrop: (id: UUID, target: TilingDragTarget, proposal: TilingDragSession.Proposal)?
     private var previewPanel: TilingPreviewPanel?
 
     /// `focusedWindow` and `dragTarget` return eligible windows. The drag resolver receives the
@@ -96,7 +96,7 @@ public final class TilingController {
     /// Call when the host removes a window from its live registry.
     public func forgetWindow(_ id: AnyHashable) {
         restoreFrames.removeValue(forKey: id)
-        if drag?.target.includes(windowID: id) == true || pendingDrop?.proposal.target.includes(windowID: id) == true {
+        if drag?.target.includes(windowID: id) == true || pendingDrop?.target.includes(windowID: id) == true {
             cancelDrag()
         }
     }
@@ -113,45 +113,60 @@ public final class TilingController {
 
     /// Adjusts both panes and returns their actual shared geometry. On failure, attempts to restore the supplied frames.
     @discardableResult
-    public func adjustDivider(_ divider: TilingDivider, to position: CGFloat) -> TilingDividerLayout? {
+    public func adjustDivider(_ divider: TilingDivider, to position: CGFloat,
+                              using placement: TilingDividerPlacement) -> TilingDividerLayout? {
         guard let geometry = TilingDividerGeometry(divider),
-              var proposal = geometry.layout(at: position) else { return nil }
+              var proposal = geometry.layout(at: position), placement.isCurrent() else {
+            placement.didReject(false)
+            return nil
+        }
 
         // Apply the shrinking pane first, so its actual size can bound the seam before the other pane grows.
         let shrinking: TilingDividerGeometry.Side = proposal.position < geometry.originalPosition ? .leading : .trailing
         let order = [shrinking, shrinking.opposite]
+        let windows = order.map { geometry.window(on: $0) }
+        let tolerance = TilingDividerGeometry.tolerance
         var committed = false
         defer {
             if !committed {
-                for side in order.reversed() {
-                    let window = geometry.window(on: side)
-                    _ = setFrame(window.id, window.frame)
+                for window in windows.reversed() {
+                    if let current = placement.readFrames()[window.id],
+                       !current.matchesTilingFrame(window.frame, tolerance: tolerance) {
+                        _ = placement.setFrame(window.id, window.frame)
+                    }
                 }
+                let restored = placement.readFrames()
+                placement.didReject(windows.allSatisfy {
+                    restored[$0.id]?.matchesTilingFrame($0.frame, tolerance: tolerance) == true
+                })
             }
         }
 
+        let initial = placement.readFrames()
+        guard windows.allSatisfy({ initial[$0.id] != nil }) else { return nil }
         // Each pane can report a more constrained size than the host knew when the gesture started.
-        for _ in 0..<3 {
-            var actual: [TilingDividerGeometry.Side: CGRect] = [:]
+        retry: for _ in 0..<3 {
             for side in order {
                 let requested = proposal.frame(for: side)
-                guard let frame = setFrame(geometry.window(on: side).id, requested), frame.isTilingFrame else { return nil }
-                if !frame.matchesTilingFrame(requested) {
+                guard placement.isCurrent(), let frame = placement.setFrame(geometry.window(on: side).id, requested),
+                      frame.isTilingFrame else { return nil }
+                if !frame.matchesTilingFrame(requested, tolerance: tolerance) {
                     guard let revised = geometry.layout(fitting: frame, on: side), revised.position != proposal.position
                     else { return nil }
                     proposal = revised
-                    break
+                    continue retry
                 }
-                actual[side] = frame
             }
-            if let leading = actual[.leading], let trailing = actual[.trailing] {
-                guard let applied = geometry.appliedLayout(leading: leading, trailing: trailing) else { return nil }
-                rememberFrame(of: divider.leading, afterApplying: leading)
-                rememberFrame(of: divider.trailing, afterApplying: trailing)
-                committed = true
-                didApply(.divider(divider, layout: applied))
-                return applied
-            }
+            // Writing the second pane can change the first. Commit from one fresh observation of both.
+            let actual = placement.readFrames()
+            guard let leading = actual[divider.leading.id], let trailing = actual[divider.trailing.id],
+                  let applied = geometry.appliedLayout(leading: leading, trailing: trailing),
+                  placement.isCurrent(), placement.commit(applied) else { return nil }
+            committed = true
+            rememberFrame(of: divider.leading, afterApplying: leading)
+            rememberFrame(of: divider.trailing, afterApplying: trailing)
+            didApply(.divider(divider, layout: applied))
+            return applied
         }
         return nil
     }
@@ -168,11 +183,12 @@ public final class TilingController {
             self.drag = drag
             if previous != drag.preview { showPreview(drag.preview?.previewFrame) }
         case .up(let point):
-            let proposal = drag?.drop(at: point, displays: displays(), edgeDistance: edgeDistance)
+            let completedDrag = drag
             cancelDrag()
-            guard let proposal else { return }
+            guard let completedDrag,
+                  let proposal = completedDrag.drop(at: point, displays: displays(), edgeDistance: edgeDistance) else { return }
             let id = UUID()
-            pendingDrop = (id, proposal)
+            pendingDrop = (id, completedDrag.target, proposal)
             // Let AppKit finish native mouse tracking before changing a window frame.
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
                 withMainRunLoop { self?.commitDrop(id: id) }
@@ -187,7 +203,9 @@ public final class TilingController {
         pendingDrop = nil
         switch drop.proposal {
         case .snap(let window, let frame): _ = apply(frame, to: window)
-        case .divider(let divider, let layout): adjustDivider(divider, to: layout.position)
+        case .divider(let divider, let layout):
+            guard case .divider(_, let placement?) = drop.target else { return }
+            adjustDivider(divider, to: layout.position, using: placement)
         }
     }
 

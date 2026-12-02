@@ -39,9 +39,14 @@ extension CowwaiCoordinator {
         let visible = Set(recovery.rebinder.bindings.compactMap { members.contains($0.value) ? $0.key : nil })
         let connected = Set(scene.spaces.displays.compactMap { $0.uuid?.uuidString })
         let active = Set(scene.spaces.displays.compactMap { scene.recoveryLocation(on: $0) })
+        return canEditRecoveryLayout(group, at: location, members: visible, connected: connected, active: active)
+    }
+
+    func canEditRecoveryLayout(_ group: GroupID, at location: RecoveryLocation, members visible: Set<UUID>,
+                               connected: Set<String>, active: Set<RecoveryLocation>, preservesPanes: Bool = false) -> Bool {
         if !visible.isDisjoint(with: recovery.displaced.keys) { return false }
         for (site, layout) in recovery.layouts(for: group) {
-            if site == location, let tree = layout.splitTree, !tree.memberIDs.isSubset(of: visible) { return false }
+            if !preservesPanes, site == location, let tree = layout.splitTree, !tree.memberIDs.isSubset(of: visible) { return false }
             let protected = !connected.contains(site.displayID) || (site.sharesDesktop(with: location) && !active.contains(site))
             if protected, layout.placements.contains(where: { visible.contains($0.memberID) }) ||
                 layout.splitTree?.memberIDs.isDisjoint(with: visible) == false { return false }
@@ -55,27 +60,42 @@ extension CowwaiCoordinator {
               canEditRecoveryLayout(group, near: window, members: frames.map(\.0), in: scene) else { return }
         let key = CoordinatorRecovery.LayoutKey(group: group, location: location)
         let members = Dictionary(uniqueKeysWithValues: recovery.rebinder.bindings.map { ($0.value, $0.key) })
+        _ = recordRecoveryLayout(at: key, in: window.display.visibleFrame, frames: frames, members: members,
+                                 tree: tree.map { SavedSplitTree($0, members: members) })
+    }
+
+    func recordRecoveryLayout(at key: CoordinatorRecovery.LayoutKey, in area: CGRect,
+                              frames: [(WindowID, CGRect)], members: [WindowID: UUID],
+                              tree: SavedSplitTree?, preservesOtherLayouts: Bool = false) -> Bool {
         let previous = recovery.layout(key)
         let configuredPanes = tree == nil ? previous?.splitTree?.memberIDs ?? [] : []
-        let captured = frames.compactMap { id, frame -> SavedPlacement? in
+        var captured = frames.compactMap { id, frame -> SavedPlacement? in
             guard let member = members[id], !configuredPanes.contains(member), !frame.isEmpty,
                   frame.maxX.isFinite, frame.maxY.isFinite else { return nil }
             return SavedPlacement(memberID: member, frame: frame)
         }
-        guard !captured.isEmpty else { return }
+        guard !captured.isEmpty || (preservesOtherLayouts && previous != nil) else { return true }
+        let location = key.location.placementLocation
+        let savedArea = preservesOtherLayouts ? previous?.visibleFrame ?? area : area
+        if savedArea != area {
+            // Retained placements still use the original capture area, including after a display resize.
+            let current = SavedLayout(location: location, visibleFrame: area, placements: captured)
+            let topology = RecoveryTopology(visibleFrames: [location.displayID: savedArea])
+            captured = topology.placements(for: current).map { SavedPlacement(memberID: $0.memberID, frame: $0.frame) }
+        }
         let updated = Set(captured.map(\.memberID))
         let retained = previous?.placements.filter { !updated.contains($0.memberID) } ?? []
-        let layout = SavedLayout(location: location.placementLocation, visibleFrame: window.display.visibleFrame,
-                                 placements: retained + captured,
-                                 splitTree: tree.map { SavedSplitTree($0, members: members) } ?? previous?.splitTree)
+        let layout = SavedLayout(location: location, visibleFrame: savedArea, placements: retained + captured,
+                                 splitTree: tree ?? previous?.splitTree)
 
-        guard recovery.capture(layout, at: key, members: updated) else { return }
+        guard recovery.capture(layout, at: key, members: preservesOtherLayouts ? [] : updated) else { return false }
         for (id, _) in frames {
             guard let memberID = members[id], updated.contains(memberID) else { continue }
             let placement = CoordinatorRecovery.PlacementKey(layout: key, memberID: memberID)
             recovery.restored[placement] = id
             recovery.observedHomes[memberID] = .init(placement: placement, windowID: id)
         }
+        return true
     }
 
     func installRecoveredLayouts(in scene: DesktopScene) {

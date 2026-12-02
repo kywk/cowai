@@ -1,6 +1,6 @@
 import Foundation
 
-/// A single local snapshot file. Serialize edits and saves on the coordinator.
+/// A single local snapshot file. The caller serializes saves on a background queue.
 public struct RecoveryStore: Sendable {
     public let fileURL: URL
 
