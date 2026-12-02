@@ -107,6 +107,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
             GroupMenu.add("啟用拖曳監聽…", to: menu) { app.requestDragAccess() }
         }
 
+        let shortcuts = GroupMenu.ShortcutIndex(groups: app.state.groups)
         GroupMenu.populate(menu, groups: Array(app.model.groups.values), active: app.model.activeGroupID,
                            windowGroup: group, windowAvailable: focused != nil, canSwitch: app.isTrusted,
                            create: { app.nameGroup("建立群組", save: app.create) },
@@ -117,7 +118,7 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
                            assign: { if let focused { app.assign(focused.id, to: $0) } },
                            remove: { if let focused { app.remove(focused.id) } },
                            select: { app.select($0, from: handle) }) { group, actions in
-            self.addGroupOptions(group, in: actions, focused: focused)
+            self.addGroupOptions(group, in: actions, focused: focused, shortcuts: shortcuts)
         }
         app.addRecoveryMenu(to: menu, focused: handle)
 
@@ -139,18 +140,12 @@ private final class CowwaiMenuApp: NSObject, NSApplicationDelegate, NSMenuDelega
         quit.keyEquivalentModifierMask = .command
     }
 
-    private func addGroupOptions(_ group: WindowGroup, in menu: NSMenu, focused: LiveWindow?) {
+    private func addGroupOptions(_ group: WindowGroup, in menu: NSMenu, focused: LiveWindow?,
+                                 shortcuts: GroupMenu.ShortcutIndex) {
         let app = coordinator
         menu.addItem(.separator())
-        let assignedSlot = app.state.groups.first { $0.id == group.id.rawValue }?.shortcut
-        let binding = assignedSlot.map { app.groupKeys.isRegistered($0) ? "⌃⌥\($0)" : "⌃⌥\($0) 無法註冊" }
-        let shortcuts = GroupMenu.subMenu(binding.map { "群組快捷鍵（\($0)）" } ?? "群組快捷鍵", in: menu)
-        GroupMenu.add("無", to: shortcuts) { app.setShortcut(nil, for: group.id) }.state = assignedSlot == nil ? .on : .off
-        for slot in GroupHotKeys.slots {
-            let available = slot == assignedSlot || !app.state.groups.contains { $0.shortcut == slot }
-            GroupMenu.add("⌃⌥\(slot)", to: shortcuts, enabled: available) { app.setShortcut(slot, for: group.id) }
-                .state = assignedSlot == slot ? .on : .off
-        }
+        GroupMenu.addShortcuts(for: group.id, to: menu, shortcuts: shortcuts,
+                               isRegistered: { app.groupKeys.isRegistered($0) }, setShortcut: app.setShortcut)
 
         let canEdit = focused.map { group.members.contains($0.id) } == true
         let layout = GroupMenu.subMenu("此顯示器的配置", in: menu)
