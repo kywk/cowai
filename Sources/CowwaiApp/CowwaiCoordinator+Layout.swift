@@ -1,6 +1,18 @@
 import AppKit
 import CowwaiCore
+import CowwaiRecovery
 import CowwaiTiling
+
+struct DividerLayoutSnapshot: Equatable {
+    let group: GroupID
+    let members: [WindowID]
+    let location: LayoutLocation?
+    let area: CGRect
+    let tree: SplitTree?
+    let recoveryKey: CoordinatorRecovery.LayoutKey?
+    let saved: SavedLayout?
+    let bindings: [WindowID: UUID]
+}
 
 extension CowwaiCoordinator {
     func capture(_ group: GroupID, near id: WindowID) {
@@ -116,7 +128,10 @@ extension CowwaiCoordinator {
         guard NSApp.modalWindow == nil, let scene = scene(), let window = windows.window(at: point, in: scene) else { return nil }
         if let id = model.group(containing: window.id), let group = model.groups[id] {
             for partner in members(of: group, near: window, in: scene) where partner.id != window.id {
-                if let divider = divider(between: window, and: partner, at: point) { return .divider(divider) }
+                if let divider = divider(between: window, and: partner, at: point),
+                   let placement = dividerPlacement(for: divider, in: id, near: window, scene: scene) {
+                    return .divider(divider, placement: placement)
+                }
             }
         }
         // Window chrome varies by app. Leave the traffic lights and embedded controls to the app.
@@ -126,28 +141,135 @@ extension CowwaiCoordinator {
     }
 
     func tilingDidApply(_ change: TilingChange) {
-        guard let scene = scene() else { return }
-        switch change {
-        case .window(let key, _):
-            guard let id = key.base as? WindowID, let window = windows.resolve(id, in: scene),
-                  let group = model.group(containing: id) else { return }
-            _ = capture(group, near: window, in: scene)
-        case .divider(let divider, let geometry):
-            guard let leading = divider.leading.id.base as? WindowID, let trailing = divider.trailing.id.base as? WindowID,
-                  let window = windows.resolve(leading, in: scene), let location = window.location,
-                  let group = model.group(containing: leading), group == model.group(containing: trailing),
-                  !capture(group, near: window, in: scene), let existing = model.groups[group]?.layouts[location] else { return }
-            let vertical = divider.orientation == .vertical
-            let updated = GroupLayoutGeometry.updatingDivider(in: existing, direction: vertical ? .leftRight : .topBottom,
-                                                               first: vertical ? leading : trailing,
-                                                               second: vertical ? trailing : leading,
-                                                               ratio: vertical ? geometry.fraction : 1 - geometry.fraction)
-            guard let current = model.groups[group] else { return }
-            let frames = members(of: current, near: window, in: scene).map { ($0.id, $0.frame) }
-            guard canEditRecoveryLayout(group, near: window, members: frames.map(\.0), in: scene),
-                  (try? model.setLayout(updated, for: group, at: location)) != nil else { return }
-            recordRecoveryLayout(group, near: window, in: scene, frames: frames, tree: updated)
+        guard case .window(let key, _) = change, let scene = scene(), let id = key.base as? WindowID,
+              let window = windows.resolve(id, in: scene), let group = model.group(containing: id) else { return }
+        _ = capture(group, near: window, in: scene)
+    }
+
+    private func dividerPlacement(for divider: TilingDivider, in group: GroupID, near window: LiveWindow,
+                                  scene: DesktopScene) -> TilingDividerPlacement? {
+        let display = window.display
+        let site = scene.recoveryLocation(on: display)
+        let status = scene.spaces.status
+        guard let leading = divider.leading.id.base as? WindowID, let trailing = divider.trailing.id.base as? WindowID,
+              let snapshot = dividerLayoutSnapshot(for: group, at: window.location, recoverySite: site,
+                                                   area: display.visibleFrame) else { return nil }
+        let pair = [leading, trailing]
+
+        func originalScene(_ coordinator: CowwaiCoordinator) -> DesktopScene? {
+            guard let current = coordinator.scene(), current.spaces.status == status,
+                  let originalDisplay = current.spaces.displays.first(where: { $0.id == display.id && $0.uuid == display.uuid }),
+                  originalDisplay.frame == display.frame, originalDisplay.visibleFrame == display.visibleFrame,
+                  current.location(on: originalDisplay) == snapshot.location,
+                  current.recoveryLocation(on: originalDisplay) == site else { return nil }
+            return current
         }
+
+        func resolve(_ id: WindowID, in current: DesktopScene, using coordinator: CowwaiCoordinator) -> LiveWindow? {
+            guard let window = coordinator.windows.resolve(id, in: current), window.location == snapshot.location,
+                  window.display.id == display.id, window.display.uuid == display.uuid else { return nil }
+            return window
+        }
+
+        return TilingDividerPlacement(isCurrent: { [weak self] in
+            guard let self, let current = originalScene(self), dividerLayoutIsCurrent(snapshot) else { return false }
+            return canEditDividerRecovery(snapshot, members: pair,
+                connected: Set(current.spaces.displays.compactMap { $0.uuid?.uuidString }),
+                active: Set(current.spaces.displays.compactMap { current.recoveryLocation(on: $0) }), preservesPanes: true)
+        }, readFrames: { [weak self] in
+            guard let self, let current = originalScene(self) else { return [:] }
+            return Dictionary(uniqueKeysWithValues: pair.compactMap { id in
+                resolve(id, in: current, using: self).map { (AnyHashable(id), $0.frame) }
+            })
+        }, setFrame: { [weak self] key, frame in
+            guard let self, let id = key.base as? WindowID, pair.contains(id), let current = originalScene(self),
+                  let verified = resolve(id, in: current, using: self), let destination = current.display(for: frame),
+                  destination.id == display.id, destination.uuid == display.uuid else { return nil }
+            cancelSwitch(as: .unresolved)
+            return place(verified, in: frame, scene: current)
+        }, commit: { [weak self] layout in
+            guard let self, let current = originalScene(self) else { return false }
+            return commitDividerLayout(divider, layout: layout, from: snapshot,
+                connected: Set(current.spaces.displays.compactMap { $0.uuid?.uuidString }),
+                active: Set(current.spaces.displays.compactMap { current.recoveryLocation(on: $0) }),
+                otherVisibleFrames: {
+                    snapshot.members.filter { !pair.contains($0) }.compactMap { id in
+                        resolve(id, in: current, using: self).map { (id, $0.frame) }
+                    }
+                })
+        }, didReject: { [weak self] restored in
+            self?.feedback = restored ? "無法套用分隔線，已回復原窗框" : "無法套用分隔線，部分窗框無法確認已回復"
+        })
+    }
+
+    func dividerLayoutSnapshot(for id: GroupID, at location: LayoutLocation?, recoverySite: RecoveryLocation?,
+                               area: CGRect) -> DividerLayoutSnapshot? {
+        guard let group = model.groups[id] else { return nil }
+        let key = recoverySite.map { CoordinatorRecovery.LayoutKey(group: id, location: $0) }
+        let members = Set(group.members)
+        let bindings = Dictionary(uniqueKeysWithValues: recovery.rebinder.bindings.compactMap { member, window in
+            members.contains(window) ? (window, member) : nil
+        })
+        return DividerLayoutSnapshot(group: id, members: group.members, location: location, area: area,
+                                     tree: location.flatMap { group.layouts[$0] }, recoveryKey: key,
+                                     saved: key.flatMap { recovery.layout($0) }, bindings: bindings)
+    }
+
+    func dividerLayoutIsCurrent(_ snapshot: DividerLayoutSnapshot) -> Bool {
+        dividerLayoutSnapshot(for: snapshot.group, at: snapshot.location, recoverySite: snapshot.recoveryKey?.location,
+                              area: snapshot.area) == snapshot
+    }
+
+    func commitDividerLayout(_ divider: TilingDivider, layout: TilingDividerLayout, from snapshot: DividerLayoutSnapshot,
+                             connected: Set<String>, active: Set<RecoveryLocation>,
+                             otherVisibleFrames: () -> [(WindowID, CGRect)]) -> Bool {
+        guard dividerLayoutIsCurrent(snapshot), let leading = divider.leading.id.base as? WindowID,
+              let trailing = divider.trailing.id.base as? WindowID,
+              snapshot.members.contains(leading), snapshot.members.contains(trailing),
+              canEditDividerRecovery(snapshot, members: [leading, trailing], connected: connected,
+                                     active: active, preservesPanes: true) else { return false }
+        guard let location = snapshot.location else { feedback = nil; return true }
+        guard let key = snapshot.recoveryKey, active.contains(key.location) else { return false }
+        let committed = [(leading, layout.leadingFrame), (trailing, layout.trailingFrame)]
+        let saved = snapshot.saved?.splitTree
+        let original = snapshot.tree ?? saved?.liveTree(bindings: recovery.rebinder.bindings)
+        let trees: (live: SplitTree, saved: SavedSplitTree)
+        let frames: [(WindowID, CGRect)]
+        let preservesOtherLayouts: Bool
+        if let original, let updated = GroupLayoutGeometry.updatingDivider(in: original, saved: saved,
+            bindings: snapshot.bindings, divider: divider, layout: layout, in: snapshot.area) {
+            trees = updated
+            frames = committed
+            preservesOtherLayouts = true
+        } else {
+            frames = committed + otherVisibleFrames()
+            let visible = Set(frames.map(\.0))
+            // Full capture is only safe when it can account for every existing pane.
+            guard original.map({ GroupLayoutGeometry.panes($0, in: snapshot.area).allSatisfy {
+                $0.member.map(visible.contains) == true
+            } }) ?? true,
+                canEditDividerRecovery(snapshot, members: frames.map(\.0), connected: connected,
+                                       active: active, preservesPanes: false),
+                let captured = GroupLayoutGeometry.capture(frames, in: snapshot.area) else { return false }
+            trees = (captured, SavedSplitTree(captured, members: snapshot.bindings))
+            preservesOtherLayouts = false
+        }
+
+        var updated = model
+        guard (try? updated.setLayout(trees.live, for: snapshot.group, at: location)) != nil,
+              recordRecoveryLayout(at: key, in: snapshot.area, frames: frames, members: snapshot.bindings,
+                                   tree: trees.saved, preservesOtherLayouts: preservesOtherLayouts) else { return false }
+        model = updated
+        feedback = nil
+        return true
+    }
+
+    func canEditDividerRecovery(_ snapshot: DividerLayoutSnapshot, members: [WindowID],
+                                connected: Set<String>, active: Set<RecoveryLocation>, preservesPanes: Bool) -> Bool {
+        let bound = Set(members.compactMap { snapshot.bindings[$0] })
+        guard let key = snapshot.recoveryKey else { return bound.isDisjoint(with: recovery.displaced.keys) }
+        return canEditRecoveryLayout(snapshot.group, at: key.location, members: bound,
+                                     connected: connected, active: active, preservesPanes: preservesPanes)
     }
 
     private func members(of group: WindowGroup, near window: LiveWindow, in scene: DesktopScene) -> [LiveWindow] {

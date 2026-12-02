@@ -47,21 +47,22 @@ struct TilingControllerTests {
         let controller = TilingController(
             focusedWindow: { nil },
             dragTarget: { _ in nil },
-            setFrame: { id, request in
-                if id == rightID && request == failingRequest {
-                    frames[id] = request.offsetBy(dx: 20, dy: 0)
-                    return nil
-                }
-                var actual = request
-                if id == rightID { actual.size.width = max(260, request.width) }
-                frames[id] = actual
-                return actual
-            },
+            setFrame: { _, _ in nil },
             didApply: { changes.append($0) }
         )
+        let placement = TilingDividerPlacement(readFrames: { frames }, setFrame: { id, request in
+            if id == rightID && request == failingRequest {
+                frames[id] = request.offsetBy(dx: 20, dy: 0)
+                return nil
+            }
+            var actual = request
+            if id == rightID { actual.size.width = max(260, request.width) }
+            frames[id] = actual
+            return actual
+        })
         let divider = TilingDivider(orientation: .vertical, leading: TilingWindow(id: leftID, frame: left),
                                     trailing: TilingWindow(id: rightID, frame: right))
-        let applied = try #require(controller.adjustDivider(divider, to: 950))
+        let applied = try #require(controller.adjustDivider(divider, to: 950, using: placement))
         #expect(applied.position == 740)
         #expect(applied.fraction == 0.74)
         #expect(applied.leadingFrame.maxX == applied.trailingFrame.minX)
@@ -74,7 +75,7 @@ struct TilingControllerTests {
                                     leading: TilingWindow(id: leftID, frame: applied.leadingFrame),
                                     trailing: TilingWindow(id: rightID, frame: applied.trailingFrame))
         failingRequest = CGRect(x: 400, y: 30, width: 600, height: 700)
-        #expect(controller.adjustDivider(current, to: 400) == nil)
+        #expect(controller.adjustDivider(current, to: 400, using: placement) == nil)
         #expect(frames[leftID] == applied.leadingFrame)
         #expect(frames[rightID] == applied.trailingFrame)
         #expect(changes.count == 1)

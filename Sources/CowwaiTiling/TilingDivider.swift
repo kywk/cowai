@@ -36,6 +36,27 @@ public struct TilingDividerLayout: Equatable {
     }
 }
 
+/// Host operations for one divider gesture. Reads and writes must revalidate the original site.
+public struct TilingDividerPlacement {
+    let isCurrent: @MainActor () -> Bool
+    let readFrames: @MainActor () -> [AnyHashable: CGRect]
+    let setFrame: @MainActor (AnyHashable, CGRect) -> CGRect?
+    let commit: @MainActor (TilingDividerLayout) -> Bool
+    let didReject: @MainActor (_ framesRestored: Bool) -> Void
+
+    public init(isCurrent: @escaping @MainActor () -> Bool = { true },
+                readFrames: @escaping @MainActor () -> [AnyHashable: CGRect],
+                setFrame: @escaping @MainActor (AnyHashable, CGRect) -> CGRect?,
+                commit: @escaping @MainActor (TilingDividerLayout) -> Bool = { _ in true },
+                didReject: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        self.isCurrent = isCurrent
+        self.readFrames = readFrames
+        self.setFrame = setFrame
+        self.commit = commit
+        self.didReject = didReject
+    }
+}
+
 extension TilingGeometry {
     /// Calculates a split for two adjacent panes with matching perpendicular spans.
     public static func dividerLayout(for divider: TilingDivider, position: CGFloat) -> TilingDividerLayout? {
@@ -49,6 +70,8 @@ struct TilingDividerGeometry {
 
         var opposite: Side { self == .leading ? .trailing : .leading }
     }
+
+    static let tolerance: CGFloat = 1
 
     let divider: TilingDivider
     let axis: TilingAxis
@@ -67,9 +90,9 @@ struct TilingDividerGeometry {
         let firstCross = axis.perpendicular.span(of: leading.frame)
         let secondCross = axis.perpendicular.span(of: trailing.frame)
         // Allow one point of round-off when identifying a shared edge.
-        guard abs(first.upperBound - second.lowerBound) <= 1,
-              abs(firstCross.lowerBound - secondCross.lowerBound) <= 1,
-              abs(firstCross.upperBound - secondCross.upperBound) <= 1 else { return nil }
+        guard abs(first.upperBound - second.lowerBound) <= Self.tolerance,
+              abs(firstCross.lowerBound - secondCross.lowerBound) <= Self.tolerance,
+              abs(firstCross.upperBound - secondCross.upperBound) <= Self.tolerance else { return nil }
 
         let firstMinimum = axis.length(of: leading.minimumSize)
         let secondMinimum = axis.length(of: trailing.minimumSize)
@@ -104,10 +127,14 @@ struct TilingDividerGeometry {
     }
 
     func appliedLayout(leading: CGRect, trailing: CGRect) -> TilingDividerLayout? {
+        guard leading.isTilingFrame, trailing.isTilingFrame else { return nil }
         let first = axis.span(of: leading)
         let second = axis.span(of: trailing)
-        guard abs(first.upperBound - second.lowerBound) <= 0.5 else { return nil }
         let seam = (first.upperBound + second.lowerBound) / 2
+        guard abs(first.upperBound - second.lowerBound) <= Self.tolerance,
+              let expected = layout(at: seam),
+              leading.matchesTilingFrame(expected.leadingFrame, tolerance: Self.tolerance),
+              trailing.matchesTilingFrame(expected.trailingFrame, tolerance: Self.tolerance) else { return nil }
         return TilingDividerLayout(leadingFrame: leading, trailingFrame: trailing, position: seam,
                                    fraction: (seam - first.lowerBound) / (second.upperBound - first.lowerBound))
     }
