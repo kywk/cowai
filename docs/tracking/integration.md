@@ -1,5 +1,21 @@
 # 整合驗收
 
+## 2026-12-02 視窗互動與復原
+
+三批程式已整合。9476677 包含分隔線回播與非同步保存的整合調整。完整 `scripts/test.sh --jobs 3` 通過 80 項（7＋8＋9＋56）；`scripts/build-app.sh` 完成，`codesign --verify --deep --strict` 通過。各批 revision、樣本數、原始延遲與測量方法見[本輪 devlog](devlog/2026-12-02-window-interaction.md)。
+
+| 驗收入口 | 結果 | 範圍與待驗 |
+|---|---|---|
+| R8 對話框 AX 回播 | PASS | 普通與背景目標、sheet、dialog／system dialog subrole、modal 與普通子視窗。 |
+| R1–R3 Safari 實機／協調器 | PASS（定向） | 同一個 Safari 程序的 A、B 文件分屬不同群組；A→B→A 三次驗證群組、實際鍵盤焦點、目標文字與另一欄位的內容。另一輪在 A 開啟原生 prompt 後要求叫回 B，prompt 與群組 A 均保留。 |
+| R9 真實視窗／協調器 | PASS | 同程序四窗分兩組，左右與上下面板在回切及解除最小化後均讀回預期窗框。相同配置在第二個實體桌面的操作尚待驗收。 |
+| R10 讀取計數、真實 AX 與預覽面板 | PASS | 公開模式單次列舉；1、10、30 窗各取樣 30 次。30 窗末項命中 p95 由 1034.69 降至 29.83 ms。受控拖曳到實際面板可見的 p95 仍約 520 ms。 |
+| R11 寫入回播與 AppKit 終止 | PASS | 合併、序列順序、寫入錯誤與重試／放棄均經回播；真實 AppKit 正常退出後，另開程序確認最近順序與刪組結果。失敗警示對話框的人工操作待驗。 |
+| R12 AppKit 選單 fixture | PASS | 已驗證來源走訪、標籤與動作；50 組建構 p95 由 7.984 降至 7.806 ms。 |
+| Finder-host A1／A2／A3／A5 | NOT_RUN | 最終打包版由 Finder 啟動，單一顯示器、桌面已解鎖、驅動具 AX 與送事件權限。將 Finder 帶到前景並顯露選單列後，目標 PID 49551 仍回報 AXExtrasMenuBar −25212。驗收工具在建立群組前停止，cleanup PASS。 |
+
+補驗方式：讓 Finder 啟動的隔離副本在選單列可見並確認其 AX 權限，再依[實機指南](../guides/acceptance.md#十二月增量驗收)執行受阻案例。使用工具列印的 `cowwai-acceptance --finder-host` 命令；D3 三窗分隔線、D4 正常／失敗退出與 D5 重開選單依十二月案例另測。
+
 ## 2026-11-29 視窗審查修正
 
 | 項目 | 結果 |
