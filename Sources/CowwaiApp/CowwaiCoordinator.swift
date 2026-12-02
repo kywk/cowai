@@ -8,8 +8,13 @@ import CowwaiTiling
 
 @MainActor
 final class CowwaiCoordinator {
+    private enum QuitPhase { case running, saving, failed, approved }
+
     private let store: AppStateStore
     let recovery: CoordinatorRecovery
+    private var quitPhase = QuitPhase.running
+    private var isRunning = false
+    var isQuitting: Bool { quitPhase != .running }
     let namingDialog = NamingDialog()
     private(set) var state: AppState
     var model = GroupSwitchModel() {
@@ -56,9 +61,13 @@ final class CowwaiCoordinator {
         didApply: { [weak self] in self?.tilingDidApply($0) }
     )
 
-    init(store: AppStateStore, recoveryStore: RecoveryStore? = nil) {
+    convenience init(store: AppStateStore, recoveryStore: RecoveryStore? = nil) {
+        self.init(store: store, recovery: CoordinatorRecovery(store: recoveryStore ?? CoordinatorRecovery.defaultStore))
+    }
+
+    init(store: AppStateStore, recovery: CoordinatorRecovery) {
         self.store = store
-        recovery = CoordinatorRecovery(store: recoveryStore ?? CoordinatorRecovery.defaultStore)
+        self.recovery = recovery
         state = store.load()
         recovery.deleteGroups(state.deletedGroupIDs ?? [])
         for group in recovery.saved?.groups ?? [] where !state.groups.contains(where: { $0.id == group.id }) {
@@ -68,6 +77,8 @@ final class CowwaiCoordinator {
     }
 
     func start() {
+        guard !isRunning, !isQuitting else { return }
+        isRunning = true
         observeSpaces()
         refreshAccess()
         refreshGroupKeys()
@@ -84,11 +95,15 @@ final class CowwaiCoordinator {
     }
 
     func stop() {
+        guard isRunning else { return }
+        isRunning = false
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor); self.clickMonitor = nil }
         recovery.stopPolling()
-        recovery.flush()
+        namingDialog.interrupt()
         stopExecution()
         tiling.stop()
+        dragMonitoring = false
+        registeredTilingKeys.removeAll()
         groupKeys.stop()
         focus.stop()
         spaceObserver.stop()
@@ -96,10 +111,42 @@ final class CowwaiCoordinator {
         appLifecycleTokens.removeAll()
     }
 
+    func requestQuit(_ reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
+        switch quitPhase {
+        case .saving: return .terminateLater
+        case .approved: return .terminateNow
+        case .running, .failed: break
+        }
+        quitPhase = .saving
+        recovery.acceptsUpdates = false
+        stop()
+        guard recovery.hasPendingWrites else {
+            quitPhase = .approved
+            return .terminateNow
+        }
+        recovery.flush { [weak self] success in
+            self?.quitPhase = success ? .approved : .failed
+            reply(success)
+        }
+        return .terminateLater
+    }
+
+    func continueAfterFailedQuit() {
+        guard quitPhase == .failed else { return }
+        recovery.acceptsUpdates = true
+        quitPhase = .running
+    }
+
+    func discardAfterFailedQuit() {
+        guard quitPhase == .failed else { return }
+        recovery.discardFailedWrite()
+        quitPhase = .approved
+    }
+
     var isTrusted: Bool { FocusObserver.isAccessibilityTrusted() }
 
     private var windowOperationsAreIdle: Bool {
-        executingID == nil && NSApp.modalWindow == nil && NSEvent.pressedMouseButtons == 0
+        !isQuitting && executingID == nil && NSApp.modalWindow == nil && NSEvent.pressedMouseButtons == 0
     }
 
     var canApplyRecoveryFrames: Bool { windowOperationsAreIdle }
@@ -111,6 +158,7 @@ final class CowwaiCoordinator {
     }
 
     func refreshAccess() {
+        guard !isQuitting else { return }
         guard isTrusted else {
             focus.stop()
             recovery.invalidateCensus()
@@ -141,6 +189,7 @@ final class CowwaiCoordinator {
     }
 
     func toggleExperimentalSpaces() {
+        guard !isQuitting else { return }
         spaceObserver.stop()
         state.experimentalSpaces.toggle()
         store.save(state)
@@ -152,7 +201,7 @@ final class CowwaiCoordinator {
     }
 
     func scene() -> DesktopScene? {
-        guard isTrusted else { return nil }
+        guard !isQuitting, isTrusted else { return nil }
         return DesktopScene(spaceObserver.snapshot())
     }
 
@@ -171,7 +220,7 @@ final class CowwaiCoordinator {
     }
 
     func nameGroup(_ title: String, initial: String = "", save: (String) -> Void) {
-        guard NSApp.modalWindow == nil else { return }
+        guard !isQuitting, NSApp.modalWindow == nil else { return }
         namingDialog.run(
             capture: verifiedDocumentBeforeNaming,
             prompt: {
@@ -205,6 +254,7 @@ final class CowwaiCoordinator {
     }
 
     func create(_ name: String) {
+        guard !isQuitting else { return }
         let groupID = GroupID(UUID().uuidString)
         guard (try? model.createGroup(groupID, name: name)) != nil else { return }
         let used = Set(state.groups.compactMap(\.shortcut))
@@ -216,7 +266,7 @@ final class CowwaiCoordinator {
     }
 
     func rename(_ id: GroupID, to name: String) {
-        guard let index = state.groups.firstIndex(where: { $0.id == id.rawValue }),
+        guard !isQuitting, let index = state.groups.firstIndex(where: { $0.id == id.rawValue }),
               (try? model.renameGroup(id, to: name)) != nil else { return }
         state.groups[index].name = name
         store.save(state)
@@ -224,7 +274,7 @@ final class CowwaiCoordinator {
     }
 
     func delete(_ id: GroupID) {
-        guard let group = model.groups[id] else { return }
+        guard !isQuitting, let group = model.groups[id] else { return }
         state.groups.removeAll { $0.id == id.rawValue }
         state.deletedGroupIDs = (state.deletedGroupIDs ?? []).union([id.rawValue])
         store.save(state)
@@ -254,7 +304,7 @@ final class CowwaiCoordinator {
     }
 
     func setShortcut(_ slot: Int?, for id: GroupID) {
-        guard let index = state.groups.firstIndex(where: { $0.id == id.rawValue }) else { return }
+        guard !isQuitting, let index = state.groups.firstIndex(where: { $0.id == id.rawValue }) else { return }
         if let slot, !GroupHotKeys.slots.contains(slot) || state.groups.contains(where: {
             $0.id != id.rawValue && $0.shortcut == slot
         }) { return }
@@ -293,6 +343,7 @@ final class CowwaiCoordinator {
     }
 
     func select(_ groupID: GroupID, from handle: FocusWindow?) {
+        guard !isQuitting else { return }
         cancelSwitch(as: .unresolved)
         guard NSApp.modalWindow == nil, let group = model.groups[groupID], let scene = scene(),
               !WindowOperations.frontmostHasDialog() else { return }
@@ -381,6 +432,7 @@ final class CowwaiCoordinator {
     }
 
     func receive(_ event: FocusEvent) {
+        guard !isQuitting else { return }
         switch event {
         case .applicationActivated(let app):
             guard app.activationPolicy == .regular, app.processIdentifier != getpid() else { return }
@@ -435,12 +487,13 @@ final class CowwaiCoordinator {
 
     func recordUserFocus(_ handle: FocusWindow, registeredID: WindowID?, at time: UInt64) {
         lastUserWindow = handle
-        guard let id = registeredID, model.group(containing: id) != nil else {
+        guard let id = registeredID, let group = model.group(containing: id) else {
             unassignedFocusTime = time
             return
         }
         unassignedFocusTime = nil
         windows.recordObservedFocus(id, at: time)
+        if !state.experimentalSpaces { recordRecoveryFocus(id, in: group) }
     }
 
     /// Carry the current focus into a newly assigned window's history.

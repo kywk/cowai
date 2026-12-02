@@ -7,8 +7,8 @@ import CowwaiRecovery
 
 @MainActor
 struct GroupDeletionTests {
-    @Test func deletingGroupsClearsSelectionAndRecoveryAcrossRestart() throws {
-        try withStores { settings, store in
+    @Test func deletingGroupsClearsSelectionAndRecoveryAcrossRestart() async throws {
+        try await withStores { settings, store in
             let a = GroupID("a")
             let b = GroupID("b")
             let safariA = WindowID(processID: 42, token: "safari-a")
@@ -75,6 +75,8 @@ struct GroupDeletionTests {
             #expect(app.recovery.observedHomes.isEmpty)
             #expect(app.recovery.displaced.isEmpty)
             #expect(app.recovery.restored.isEmpty)
+            let firstSaved = await app.recovery.flush()
+            #expect(firstSaved)
             #expect(try store.load()?.groups == [writing])
             #expect(settings.load().groups.map(\.id) == [b.rawValue])
             #expect(settings.load().groups.compactMap(\.shortcut).isEmpty)
@@ -94,6 +96,8 @@ struct GroupDeletionTests {
             #expect(app.model.workspace.windows == workspace.windows)
             #expect(!app.model.canPerform(.focus(safariB), for: canceled.id, at: 7))
             #expect(settings.load().groups.isEmpty)
+            let deletionSaved = await app.recovery.flush()
+            #expect(deletionSaved)
             #expect(try store.load()?.groups.isEmpty == true)
 
             let restarted = CowwaiCoordinator(store: settings, recoveryStore: store)
@@ -105,8 +109,8 @@ struct GroupDeletionTests {
         }
     }
 
-    @Test func restartPrunesAStaleSnapshotAfterRecoveryWriteFails() throws {
-        try withStores { settings, store in
+    @Test func restartPrunesAStaleSnapshotAfterRecoveryWriteFails() async throws {
+        try await withStores { settings, store in
             let group = SavedGroup(id: "a", name: "Planning")
             let snapshot = try RecoveryState(groups: [group])
             try store.save(snapshot)
@@ -119,6 +123,8 @@ struct GroupDeletionTests {
 
             app.delete(GroupID(group.id))
 
+            let deletionSaved = await app.recovery.flush()
+            #expect(!deletionSaved)
             #expect(app.recovery.status != nil)
             #expect(app.recovery.saved?.groups.isEmpty == true)
             try fileManager.removeItem(at: store.fileURL)
@@ -127,12 +133,14 @@ struct GroupDeletionTests {
 
             let restarted = CowwaiCoordinator(store: settings, recoveryStore: store)
             #expect(restarted.model.groups.isEmpty)
+            let pruningSaved = await restarted.recovery.flush()
+            #expect(pruningSaved)
             #expect(restarted.recovery.status == nil)
             #expect(try store.load()?.groups.isEmpty == true)
         }
     }
 
-    private func withStores(_ exercise: (AppStateStore, RecoveryStore) throws -> Void) throws {
+    private func withStores(_ exercise: @MainActor (AppStateStore, RecoveryStore) async throws -> Void) async throws {
         let suite = "cowwai-group-deletion-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -140,6 +148,6 @@ struct GroupDeletionTests {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: directory)
         }
-        try exercise(AppStateStore(defaults: defaults), RecoveryStore(fileURL: directory.appendingPathComponent("recovery.json")))
+        try await exercise(AppStateStore(defaults: defaults), RecoveryStore(fileURL: directory.appendingPathComponent("recovery.json")))
     }
 }

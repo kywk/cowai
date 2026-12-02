@@ -87,6 +87,9 @@ extension CowwaiCoordinator {
 
     func addRecoveryMenu(to menu: NSMenu, focused: FocusWindow?) {
         if let status = recovery.status { GroupMenu.add(status, to: menu, enabled: false) {} }
+        if recovery.canRetrySave {
+            GroupMenu.add("重試儲存復原配置", to: menu) { [weak self] in self?.recovery.retrySaving() }
+        }
         let unresolved = recovery.rebinder.unresolved
         guard isTrusted, !unresolved.isEmpty else { return }
         let picker = GroupMenu.subMenu("重新綁定視窗（\(unresolved.count)）", in: menu)
@@ -145,7 +148,7 @@ extension CowwaiCoordinator {
     }
 
     private func rebindRecovery(_ memberID: UUID, to windowID: WindowID) {
-        guard isTrusted, recovery.saved != nil else { return }
+        guard !isQuitting, isTrusted, recovery.saved != nil else { return }
         if applyRecoverySelection(memberID, to: windowID, from: readRecoveryCensus()), let scene = scene() {
             installRecoveredLayouts(in: scene)
         }
